@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dcdocker GUI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <p class="eyebrow">Dreamcast development images</p>
+      <h1>dcdocker</h1>
+      <p class="lede">Prepare a KallistiOS toolchain or development image.</p>
+    </header>
+
+    <form id="build-form">
+      <section class="card">
+        <h2>Build</h2>
+        <label>
+          Image type
+          <select id="build-type" name="build_type">
+            <option value="dc-chain">Compiler toolchain</option>
+            <option value="kos-image">Complete KOS image</option>
+          </select>
+        </label>
+        <label>
+          Output namespace
+          <input id="namespace" name="namespace" placeholder="yourname" autocomplete="off">
+        </label>
+        <label class="check">
+          <input id="gdb" name="gdb" type="checkbox">
+          Include GDB support
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Inputs</h2>
+        <label>
+          Profile or toolchain tag
+          <input id="profile" name="profile" value="16.2.0" autocomplete="off">
+        </label>
+        <label id="kos-path-row">
+          Local KallistiOS path <span class="muted">(optional)</span>
+          <input id="kos-path" name="kos_path" placeholder="/path/to/KallistiOS"
+                 autocomplete="off">
+        </label>
+        <div id="full-image-fields" hidden>
+          <label>
+            KOS ref
+            <input id="kos-ref" name="kos_ref" value="master" autocomplete="off">
+          </label>
+          <label>
+            kos-ports ref
+            <input id="kos-ports-ref" name="kos_ports_ref" value="master" autocomplete="off">
+          </label>
+          <label>
+            GLdc ref
+            <input id="gldc-ref" name="gldc_ref" value="master" autocomplete="off">
+          </label>
+          <label>
+            Base image <span class="muted">(optional)</span>
+            <input id="base-image" name="base_image"
+                   placeholder="maishuji/dc-chain:16.2.0" autocomplete="off">
+          </label>
+        </div>
+      </section>
+
+      <button type="submit" disabled>Preview build plan (next step)</button>
+    </form>
+
+    <p id="status" class="status" role="status">
+      The GUI shell is ready. Build previews arrive in the next milestone.
+    </p>
+    <p class="hint">For automation, use the dcdocker CLI.</p>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
+

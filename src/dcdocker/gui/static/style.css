@@ -1,0 +1,104 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  background: #f4f6f8;
+  color: #17202a;
+}
+
+body {
+  margin: 0;
+}
+
+.shell {
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: 760px;
+  padding: 4rem 1.5rem;
+}
+
+.eyebrow {
+  color: #126782;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0.25rem 0;
+  font-size: 3rem;
+}
+
+h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.lede,
+.hint,
+.muted {
+  color: #596774;
+}
+
+.card {
+  background: white;
+  border: 1px solid #dbe1e6;
+  border-radius: 0.75rem;
+  box-shadow: 0 0.5rem 1.5rem #17202a0d;
+  margin-top: 1.25rem;
+  padding: 1.25rem;
+}
+
+label {
+  display: block;
+  font-weight: 650;
+  margin-top: 1rem;
+}
+
+label:first-of-type {
+  margin-top: 0;
+}
+
+input,
+select {
+  box-sizing: border-box;
+  display: block;
+  font: inherit;
+  margin-top: 0.4rem;
+  padding: 0.65rem 0.7rem;
+  width: 100%;
+}
+
+.check {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.check input {
+  margin: 0;
+  width: auto;
+}
+
+button {
+  background: #126782;
+  border: 0;
+  border-radius: 0.4rem;
+  color: white;
+  font: inherit;
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.status {
+  background: #e8f3f6;
+  border-radius: 0.4rem;
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem;
+}
+
