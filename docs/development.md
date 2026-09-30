@@ -58,7 +58,9 @@ Docker storage.
 The package separates CLI prompts (`src/dcdocker/cli.py`), build specifications
 and planning (`builds.py`), source discovery and checkout ownership
 (`sources.py`), Docker commands (`docker.py`), source observations and metadata
-(`provenance.py`), and Python defaults (`defaults.py`).
+(`provenance.py`), and Python defaults (`defaults.py`). The local browser interface lives in
+[`src/dcdocker/gui/`](../src/dcdocker/gui/), with its HTTP API and job lifecycle
+covered by the GUI-focused tests in `tests/`.
 
 The canonical ready-image recipe and helpers live in
 [`src/dcdocker/assets/kos-ready/`](../src/dcdocker/assets/kos-ready/). They are

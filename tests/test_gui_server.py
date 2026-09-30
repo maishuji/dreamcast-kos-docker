@@ -35,6 +35,8 @@ class GuiServerTests(unittest.TestCase):
         response, body = self.request("GET", "/")
         self.assertEqual(response.status, 200)
         self.assertIn("text/html", response.getheader("Content-Type"))
+        self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertIn("default-src 'self'", response.getheader("Content-Security-Policy"))
         self.assertIn(b"dcdocker", body)
 
     def test_static_assets_are_served_from_package(self):

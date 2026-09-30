@@ -54,6 +54,15 @@ class _Job:  # pylint: disable=too-many-instance-attributes
             self.image = image
             self.command = tuple(command)
 
+    def begin(self):
+        """Enter running state unless cancellation arrived before the worker ran."""
+        with self.lock:
+            if self.cancel_requested:
+                return False
+            self.state = "running"
+            self.started_at = time.time()
+            return True
+
     def set_state(self, state, error=None):
         """Update lifecycle state and timestamps atomically."""
         with self.lock:
@@ -190,7 +199,12 @@ class JobManager:
         self._run(job, build)
 
     def _run(self, job, build):
-        job.set_state("running")
+        if not job.begin():
+            job.set_state("cancelled")
+            with self._lock:
+                if self._active == job.job_id:
+                    self._active = None
+            return
         try:
             with redirect_stdout(_JobOutput(job)):
                 build()
