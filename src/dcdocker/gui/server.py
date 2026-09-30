@@ -5,11 +5,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 import json
 import secrets
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import webbrowser
+
+from dcdocker import service
+from dcdocker.gui import routes
 
 
 LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1"))
+MAX_BODY_BYTES = 64 * 1024
 STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
@@ -31,32 +35,75 @@ def _static_file(name):
 
 
 class GuiRequestHandler(BaseHTTPRequestHandler):
-    """Serve the static shell and the minimal protected API."""
+    """Serve the static shell and protected JSON API."""
 
     server_version = "dcdocker-gui/1"
 
-    def do_GET(self):  # pylint: disable=invalid-name
+    def do_GET(self):  # pylint: disable=invalid-name,too-many-return-statements
         """Route a GET request without exposing arbitrary filesystem paths."""
-        path = urlsplit(self.path).path
-        if path == "/":
+        request = urlsplit(self.path)
+        if request.path == "/":
             return self._static("index.html")
-        if path.startswith("/static/"):
-            return self._static(path.removeprefix("/static/"))
-        if path == "/api/health":
-            if not self._authorized():
-                return self._json(HTTPStatus.FORBIDDEN, {"error": "invalid GUI token"})
+        if request.path.startswith("/static/"):
+            return self._static(request.path.removeprefix("/static/"))
+        if not self._authorized():
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "invalid GUI token"})
+        if request.path == "/api/health":
             return self._json(HTTPStatus.OK, {
                 "status": "ok",
                 "build_types": ["dc-chain", "kos-image"],
             })
+        if request.path == "/api/profiles":
+            return self._api(lambda: routes.profile_query(request.query))
+        if request.path.startswith("/api/snapshots/"):
+            source = unquote(request.path.removeprefix("/api/snapshots/"))
+            return self._api(lambda: routes.snapshot_query(source, request.query))
         return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def do_POST(self):  # pylint: disable=invalid-name
-        """Reject mutating routes until the build API is implemented."""
-        return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        """Handle the offline plan endpoint."""
+        request = urlsplit(self.path)
+        if request.path != "/api/plan":
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        if not self._authorized():
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "invalid GUI token"})
+        try:
+            payload = self._read_json()
+        except service.ServiceInputError as error:
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        return self._api(lambda: routes.plan_payload(payload))
 
     def _authorized(self):
-        return self.headers.get("X-DCDocker-Token") == self.server.token
+        return secrets.compare_digest(
+            self.headers.get("X-DCDocker-Token", ""), self.server.token
+        )
+
+    def _read_json(self):
+        length = self.headers.get("Content-Length")
+        if length is None:
+            raise service.ServiceInputError("Content-Length header is required")
+        try:
+            size = int(length)
+        except ValueError as error:
+            raise service.ServiceInputError("Content-Length must be an integer") from error
+        if size < 0 or size > MAX_BODY_BYTES:
+            raise service.ServiceInputError(
+                f"Request body must be between 0 and {MAX_BODY_BYTES} bytes"
+            )
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise service.ServiceInputError("Request body ended before Content-Length")
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise service.ServiceInputError("Request body must be valid JSON") from error
+
+    def _api(self, callback):
+        try:
+            payload = callback()
+        except service.ServiceInputError as error:
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        return self._json(HTTPStatus.OK, payload)
 
     def _static(self, name):
         resource = _static_file(name)

@@ -38,26 +38,53 @@
         <h2>Inputs</h2>
         <label>
           Profile or toolchain tag
-          <input id="profile" name="profile" value="16.2.0" autocomplete="off">
+          <input id="profile" name="profile" value="16.2.0" list="profiles"
+                 autocomplete="off">
         </label>
+        <button id="discover-profiles" class="secondary" type="button">
+          Discover profiles
+        </button>
+        <datalist id="profiles"></datalist>
+
         <label id="kos-path-row">
           Local KallistiOS path <span class="muted">(optional)</span>
           <input id="kos-path" name="kos_path" placeholder="/path/to/KallistiOS"
                  autocomplete="off">
         </label>
+
         <div id="full-image-fields" hidden>
-          <label>
-            KOS ref
-            <input id="kos-ref" name="kos_ref" value="master" autocomplete="off">
-          </label>
-          <label>
-            kos-ports ref
-            <input id="kos-ports-ref" name="kos_ports_ref" value="master" autocomplete="off">
-          </label>
-          <label>
-            GLdc ref
-            <input id="gldc-ref" name="gldc_ref" value="master" autocomplete="off">
-          </label>
+          <div class="ref-control">
+            <label>
+              KOS ref
+              <input id="kos-ref" name="kos_ref" value="master" list="kos-options"
+                     autocomplete="off">
+            </label>
+            <button class="secondary discover" type="button"
+                    data-source="kos" data-target="kos-options">Discover KOS refs</button>
+            <datalist id="kos-options"></datalist>
+          </div>
+          <div class="ref-control">
+            <label>
+              kos-ports ref
+              <input id="kos-ports-ref" name="kos_ports_ref" value="master"
+                     list="kos-ports-options" autocomplete="off">
+            </label>
+            <button class="secondary discover" type="button"
+                    data-source="kos-ports" data-target="kos-ports-options">
+              Discover kos-ports refs
+            </button>
+            <datalist id="kos-ports-options"></datalist>
+          </div>
+          <div class="ref-control">
+            <label>
+              GLdc ref
+              <input id="gldc-ref" name="gldc_ref" value="master" list="gldc-options"
+                     autocomplete="off">
+            </label>
+            <button class="secondary discover" type="button"
+                    data-source="gldc" data-target="gldc-options">Discover GLdc refs</button>
+            <datalist id="gldc-options"></datalist>
+          </div>
           <label>
             Base image <span class="muted">(optional)</span>
             <input id="base-image" name="base_image"
@@ -66,15 +93,22 @@
         </div>
       </section>
 
-      <button type="submit" disabled>Preview build plan (next step)</button>
+      <button id="preview" type="submit">Preview build plan</button>
     </form>
 
     <p id="status" class="status" role="status">
-      The GUI shell is ready. Build previews arrive in the next milestone.
+      Enter the build inputs, then preview the Docker plan.
     </p>
+
+    <section id="plan-card" class="card" hidden>
+      <h2>Preview</h2>
+      <p><strong>Output image:</strong> <span id="plan-image"></span></p>
+      <p><strong>Base image:</strong> <span id="plan-base"></span></p>
+      <pre id="plan-command"></pre>
+    </section>
+
     <p class="hint">For automation, use the dcdocker CLI.</p>
   </main>
   <script src="/static/app.js"></script>
 </body>
 </html>
-
