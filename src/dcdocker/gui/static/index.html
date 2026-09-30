@@ -105,6 +105,11 @@
       <p><strong>Output image:</strong> <span id="plan-image"></span></p>
       <p><strong>Base image:</strong> <span id="plan-base"></span></p>
       <pre id="plan-command"></pre>
+      <div class="actions">
+        <button id="start-build" type="button" hidden>Build toolchain</button>
+        <button id="cancel-build" class="danger" type="button" hidden>Cancel build</button>
+      </div>
+      <pre id="job-log" hidden></pre>
     </section>
 
     <p class="hint">For automation, use the dcdocker CLI.</p>

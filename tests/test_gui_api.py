@@ -88,5 +88,28 @@ class GuiApiTests(unittest.TestCase):
         self.assertIn("token", data["error"])
 
 
+    def test_job_routes_start_poll_and_cancel(self):
+        started = {"job_id": "job-1", "state": "created"}
+        running = {"job_id": "job-1", "state": "running", "logs": ["line"]}
+        cancelled = {"job_id": "job-1", "state": "cancelled", "logs": ["line"]}
+        with patch.object(self.gui.job_manager, "start", return_value=started) as start, \
+             patch.object(self.gui.job_manager, "get", return_value=running) as get, \
+             patch.object(self.gui.job_manager, "cancel", return_value=cancelled) as cancel:
+            response, data = self.request("POST", "/api/jobs", {"build_type": "dc-chain"})
+            self.assertEqual(response.status, 202)
+            self.assertEqual(data, started)
+            start.assert_called_once_with({"build_type": "dc-chain"})
+
+            response, data = self.request("GET", "/api/jobs/job-1")
+            self.assertEqual(response.status, 200)
+            self.assertEqual(data, running)
+            get.assert_called_once_with("job-1")
+
+            response, data = self.request("POST", "/api/jobs/job-1/cancel", {})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(data, cancelled)
+            cancel.assert_called_once_with("job-1")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,19 @@
 """Docker command construction and the shared execution boundary."""
 
-import shlex
-import subprocess
+import os
 import re
+import shlex
+import signal
+import subprocess
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import click
+
+
+class BuildCancelled(Exception):
+    """The caller requested cancellation of a running Docker build."""
 
 
 def build_command(image, context, build_args, dockerfile=None):
@@ -39,6 +46,88 @@ def execute_build(command, description="Docker build"):
         raise click.ClickException(
             "Docker is required to build the image. Install Docker and try again."
         ) from error
+
+
+def _terminate_process(process):
+    """Interrupt a process group, escalating only when it does not exit."""
+    if os.name == "nt":
+        process.terminate()
+    else:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGINT)
+        except ProcessLookupError:
+            return
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            process.kill()
+        else:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except ProcessLookupError:
+                return
+        process.wait(timeout=5)
+
+
+def execute_build_streaming(command, on_output=None, cancel_event=None,
+                            description="Docker build"):
+    """Run Docker while forwarding output and honoring a cancellation event."""
+    options = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "bufsize": 1,
+    }
+    if os.name != "nt":
+        options["start_new_session"] = True
+    try:
+        process = subprocess.Popen(  # pylint: disable=consider-using-with
+            list(command), shell=False, **options
+        )
+    except FileNotFoundError as error:
+        raise click.ClickException(
+            "Docker is required to build the image. Install Docker and try again."
+        ) from error
+
+    reader_error = []
+
+    def read_output():
+        try:
+            for line in process.stdout:
+                if on_output is not None:
+                    on_output(line.rstrip("\r\n"))
+        except OSError as error:
+            reader_error.append(error)
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    cancelled = False
+    try:
+        while reader.is_alive():
+            if cancel_event is not None and cancel_event.is_set():
+                _terminate_process(process)
+                cancelled = True
+                break
+            reader.join(0.05)
+        reader.join()
+        return_code = process.wait()
+    except KeyboardInterrupt:
+        _terminate_process(process)
+        reader.join()
+        raise
+
+    if cancelled or (cancel_event is not None and cancel_event.is_set()):
+        raise BuildCancelled()
+    if reader_error:
+        raise click.ClickException(
+            f"{description} output failed: {reader_error[0]}"
+        ) from reader_error[0]
+    if return_code != 0:
+        raise click.ClickException(
+            f"{description} failed (exit code {return_code}). "
+            "See the Docker output above for details."
+        )
 
 
 def read_command(*arguments):
