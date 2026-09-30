@@ -77,6 +77,11 @@ def _full_image_spec(payload):
     )
 
 
+def full_image_inputs(payload):
+    """Return a validated full-image specification for execution."""
+    return _full_image_spec(_object(payload))
+
+
 def _plan_payload(plan):
     return {
         "image": plan.image,

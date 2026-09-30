@@ -152,10 +152,13 @@ def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None, ru
     print(f"Successfully built Docker image: {plan.image}")
 
 
-def build_full_image(spec, plan, metadata_file=None):
+def build_full_image(spec, plan, metadata_file=None, runner=None):
     """Read source evidence from the output image only when a report was requested."""
     if metadata_file is None:
-        docker.execute_build(plan.command)
+        if runner is None:
+            docker.execute_build(plan.command)
+        else:
+            runner(plan.command, "Docker build")
         return
     report = provenance.new_report("kos-image", spec, plan)
     report["profile"] = None  # An image tag does not prove the compiler profile in that image.

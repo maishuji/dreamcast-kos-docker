@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from dcdocker import builds, docker, service
+from dcdocker import builds, docker, service, sources
 
 
 MAX_LOG_LINES = 2000
@@ -47,6 +47,12 @@ class _Job:  # pylint: disable=too-many-instance-attributes
             self.logs.append(value)
             if len(self.logs) > MAX_LOG_LINES:
                 del self.logs[:-MAX_LOG_LINES]
+
+    def set_plan(self, image, command):
+        """Replace a placeholder plan with the live build-context plan."""
+        with self.lock:
+            self.image = image
+            self.command = tuple(command)
 
     def set_state(self, state, error=None):
         """Update lifecycle state and timestamps atomically."""
@@ -99,11 +105,21 @@ class JobManager:
         self._lock = threading.Lock()
 
     def start(self, payload):
-        """Validate and start a toolchain job without blocking the HTTP request."""
-        if not isinstance(payload, dict) or payload.get("build_type") != "dc-chain":
-            raise JobError("Only dc-chain jobs are available in this milestone")
+        """Validate and start a build job without blocking the HTTP request."""
+        if not isinstance(payload, dict):
+            raise JobError("Build request must be a JSON object")
+        build_type = payload.get("build_type")
+        if build_type not in ("dc-chain", "kos-image"):
+            raise JobError("build_type must be 'dc-chain' or 'kos-image'")
         plan = service.plan_build(payload)
-        spec, kos_path, kos_ref = service.toolchain_inputs(payload)
+        if build_type == "dc-chain":
+            spec, kos_path, kos_ref = service.toolchain_inputs(payload)
+            target = self._run_toolchain
+            arguments = (spec, kos_path, kos_ref)
+        else:
+            spec = service.full_image_inputs(payload)
+            target = self._run_full_image
+            arguments = (spec,)
         with self._lock:
             if self._active is not None:
                 active = self._jobs[self._active]
@@ -117,8 +133,8 @@ class JobManager:
             self._jobs[job.job_id] = job
             self._active = job.job_id
         thread = threading.Thread(
-            target=self._run_toolchain,
-            args=(job, spec, kos_path, kos_ref),
+            target=target,
+            args=(job, *arguments),
             daemon=True,
         )
         thread.start()
@@ -139,15 +155,13 @@ class JobManager:
         if job is None:
             raise JobNotFound(f"Unknown job: {job_id}")
         with job.lock:
-            terminal = job.state in TERMINAL_STATES
-            if not terminal:
+            if job.state not in TERMINAL_STATES:
                 job.cancel_requested = True
                 job.state = "cancelling"
                 job.cancel_event.set()
         return job.snapshot()
 
-    def _run_toolchain(self, job, spec, kos_path, kos_ref):
-        job.set_state("running")
+    def _runner(self, job):
         def runner(command, description):
             return docker.execute_build_streaming(
                 command,
@@ -155,14 +169,31 @@ class JobManager:
                 cancel_event=job.cancel_event,
                 description=description,
             )
+        return runner
+
+    def _run_toolchain(self, job, spec, kos_path, kos_ref):
+        def build():
+            builds.build_toolchain(
+                spec,
+                kos_path,
+                kos_ref=kos_ref,
+                runner=self._runner(job),
+            )
+        self._run(job, build)
+
+    def _run_full_image(self, job, spec):
+        def build():
+            with sources.ready_context() as build_context:
+                plan = builds.plan_full_image(spec, build_context)
+                job.set_plan(plan.image, plan.command)
+                builds.build_full_image(spec, plan, runner=self._runner(job))
+        self._run(job, build)
+
+    def _run(self, job, build):
+        job.set_state("running")
         try:
             with redirect_stdout(_JobOutput(job)):
-                builds.build_toolchain(
-                    spec,
-                    kos_path,
-                    kos_ref=kos_ref,
-                    runner=runner,
-                )
+                build()
         except docker.BuildCancelled:
             job.set_state("cancelled")
         except Exception as error:  # pylint: disable=broad-exception-caught

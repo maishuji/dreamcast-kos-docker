@@ -99,6 +99,37 @@ class JobManagerTests(unittest.TestCase):
             wait_for(manager, started["job_id"], "succeeded")
 
 
+    def test_full_image_job_uses_temporary_context(self):
+        context = unittest.mock.MagicMock()
+        context.__enter__.return_value = "/tmp/gui-context"
+        context.__exit__.return_value = False
+
+        def fake_full(_spec, _plan, *, runner=None, **_kwargs):
+            runner(("docker", "build"), "Docker build")
+
+        def stream(_command, on_output, **_kwargs):
+            on_output("full image output")
+
+        payload = {
+            "build_type": "kos-image",
+            "namespace": "test",
+            "profile": "16.2.0",
+            "kos_ref": "master",
+            "kos_ports_ref": "master",
+            "gldc_ref": "master",
+        }
+        with (patch("dcdocker.gui.jobs.sources.ready_context", return_value=context),
+              patch("dcdocker.gui.jobs.builds.build_full_image", side_effect=fake_full),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+            manager = jobs.JobManager()
+            started = manager.start(payload)
+            result = wait_for(manager, started["job_id"], "succeeded")
+
+        context.__enter__.assert_called_once()
+        context.__exit__.assert_called_once()
+        self.assertEqual(result["image"], "test/dc-kos-image:16.2.0-latest")
+        self.assertEqual(result["logs"], ["full image output"])
+
 class StreamingDockerTests(unittest.TestCase):
     """Verify Docker output is forwarded without shell interpretation."""
     def test_streaming_runner_forwards_combined_output(self):
