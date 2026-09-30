@@ -1,0 +1,121 @@
+"""Loopback HTTP server for the local dcdocker browser shell."""
+
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+import json
+import secrets
+from urllib.parse import urlsplit
+import webbrowser
+
+
+LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1"))
+STATIC_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "style.css": "text/css; charset=utf-8",
+}
+
+
+def validate_host(host):
+    """Reject non-loopback binds until authenticated remote access exists."""
+    if host not in LOOPBACK_HOSTS:
+        raise ValueError("GUI host must be loopback (127.0.0.1, localhost, or ::1)")
+    return host
+
+
+def _static_file(name):
+    if name not in STATIC_TYPES:
+        return None
+    return resources.files("dcdocker.gui").joinpath("static", name)
+
+
+class GuiRequestHandler(BaseHTTPRequestHandler):
+    """Serve the static shell and the minimal protected API."""
+
+    server_version = "dcdocker-gui/1"
+
+    def do_GET(self):  # pylint: disable=invalid-name
+        """Route a GET request without exposing arbitrary filesystem paths."""
+        path = urlsplit(self.path).path
+        if path == "/":
+            return self._static("index.html")
+        if path.startswith("/static/"):
+            return self._static(path.removeprefix("/static/"))
+        if path == "/api/health":
+            if not self._authorized():
+                return self._json(HTTPStatus.FORBIDDEN, {"error": "invalid GUI token"})
+            return self._json(HTTPStatus.OK, {
+                "status": "ok",
+                "build_types": ["dc-chain", "kos-image"],
+            })
+        return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def do_POST(self):  # pylint: disable=invalid-name
+        """Reject mutating routes until the build API is implemented."""
+        return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def _authorized(self):
+        return self.headers.get("X-DCDocker-Token") == self.server.token
+
+    def _static(self, name):
+        resource = _static_file(name)
+        if resource is None:
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        try:
+            body = resource.read_bytes()
+        except (OSError, ValueError):
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        return self._send(HTTPStatus.OK, STATIC_TYPES[name], body)
+
+    def _json(self, status, payload):
+        body = json.dumps(payload, sort_keys=True).encode("utf-8")
+        return self._send(status, "application/json; charset=utf-8", body)
+
+    def _send(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):  # pylint: disable=redefined-builtin,unused-argument
+        """Keep request logs out of the build output stream."""
+        return
+
+
+class GuiServer(ThreadingHTTPServer):
+    """Threaded local server carrying the per-process browser capability token."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, host, port, token=None):
+        validate_host(host)
+        super().__init__((host, port), GuiRequestHandler)
+        self.token = token or secrets.token_urlsafe(32)
+
+    @property
+    def url(self):
+        """Return the browser URL containing the token for the initial page."""
+        return f"http://{self.server_address[0]}:{self.server_address[1]}/?token={self.token}"
+
+
+def create_server(host="127.0.0.1", port=0, token=None):
+    """Create a configured server without starting a thread or opening a browser."""
+    return GuiServer(host, port, token)
+
+
+def serve(host="127.0.0.1", port=0, *, open_browser=True):
+    """Run the local GUI until interrupted."""
+    server = create_server(host, port)
+    try:
+        print(f"dcdocker GUI: {server.url}")
+        if open_browser:
+            webbrowser.open(server.url)
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("GUI stopped.")
+    finally:
+        server.server_close()

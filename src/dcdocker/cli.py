@@ -7,6 +7,7 @@ import click
 from click.shell_completion import CompletionItem
 
 from dcdocker import builds, defaults, docker, sources, validation
+from dcdocker.gui import server as gui_server
 
 
 class ProfilePrefixType(click.ParamType):
@@ -311,6 +312,20 @@ def show_full_image(spec, plan):
 @click.group()
 def main():
     """Build images and list KOS development sources."""
+
+
+@main.command()
+@click.option("--host", default="127.0.0.1", show_default=True,
+              help="Loopback host for the local browser GUI.")
+@click.option("--port", default=0, type=click.IntRange(0, 65535), show_default=False,
+              help="TCP port; 0 chooses an available local port.")
+@click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
+def gui(host, port, no_browser):
+    """Open the local browser interface for dcdocker."""
+    try:
+        gui_server.serve(host, port, open_browser=not no_browser)
+    except ValueError as error:
+        raise click.UsageError(str(error)) from error
 
 
 @main.group()
