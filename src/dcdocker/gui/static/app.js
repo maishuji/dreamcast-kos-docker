@@ -112,7 +112,9 @@ async function preview(event) {
       result.base_image || result.source.path;
     document.querySelector("#plan-command").textContent = result.plan.display_command;
     planCard.hidden = false;
-    startButton.hidden = buildType.value !== "dc-chain";
+    startButton.hidden = false;
+    startButton.textContent = buildType.value === "dc-chain"
+      ? "Build toolchain" : "Build complete image";
     setStatus("Plan ready. No Docker build has started.");
   } catch (error) {
     setStatus(error.message, true);
