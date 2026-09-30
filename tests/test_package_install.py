@@ -168,12 +168,18 @@ class PackageInstallTests(unittest.TestCase):
             cwd=workspace, env=env,
         )
         self.assertTrue(Path(origin.stdout.strip()).is_relative_to(venv))
-        for command in ([], ["build"], ["build", "dc-chain"], ["build", "kos-image"]):
+        for command in ([], ["build"], ["build", "dc-chain"], ["build", "kos-image"], ["gui"]):
             self.assertIn("Usage:", self.run_command(
                 [str(venv / "bin/dcdocker"), *command, "--help"],
                 cwd=workspace, env=dict(env, PATH=""),
             ).stdout)
         self.run_command([str(python), "-m", "dcdocker", "--help"], cwd=workspace, env=env)
+        self.run_command(
+            [str(python), "-I", "-c",
+             "from importlib.resources import files; "
+             "assert files('dcdocker.gui').joinpath('static', 'index.html').is_file()"],
+            cwd=workspace, env=dict(env, PATH=""),
+        )
         env["DCDOCKER_ALLOW_DISCOVERY"] = "0"
         self.check_builds(venv / "bin/dcdocker", workspace, env)
         self.check_automation(venv / "bin/dcdocker", workspace, env)
