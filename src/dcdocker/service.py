@@ -53,6 +53,17 @@ def _toolchain_spec(payload):
     )
 
 
+def toolchain_inputs(payload):
+    """Return a validated toolchain spec and source selection for execution."""
+    payload = _object(payload)
+    spec = _toolchain_spec(payload)
+    kos_path = _path(payload, "kos_path")
+    kos_ref = _optional_text(payload, "kos_ref")
+    if kos_path is not None and kos_ref is not None:
+        raise ServiceInputError("kos_path conflicts with kos_ref")
+    return spec, kos_path, kos_ref
+
+
 def _full_image_spec(payload):
     return builds.FullImageBuild(
         namespace=_required_text(payload, "namespace"),
@@ -91,8 +102,7 @@ def plan_build(payload):
     build_type = payload.get("build_type")
     try:
         if build_type == "dc-chain":
-            spec = _toolchain_spec(payload)
-            local_path = _path(payload, "kos_path")
+            spec, local_path, kos_ref = toolchain_inputs(payload)
             source_path = local_path or Path("<fresh-kos>")
             plan = builds.plan_toolchain(spec, source_path)
             return {
@@ -101,6 +111,7 @@ def plan_build(payload):
                 "source": {
                     "mode": "local" if local_path is not None else "fresh",
                     "path": str(source_path),
+                    "requested_ref": kos_ref,
                 },
                 "plan": _plan_payload(plan),
             }

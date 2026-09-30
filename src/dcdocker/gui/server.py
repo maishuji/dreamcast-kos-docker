@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 import webbrowser
 
 from dcdocker import service
-from dcdocker.gui import routes
+from dcdocker.gui import jobs, routes
 
 
 LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1"))
@@ -58,12 +58,16 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
         if request.path.startswith("/api/snapshots/"):
             source = unquote(request.path.removeprefix("/api/snapshots/"))
             return self._api(lambda: routes.snapshot_query(source, request.query))
+        if request.path.startswith("/api/jobs/"):
+            job_id = unquote(request.path.removeprefix("/api/jobs/"))
+            return self._api(lambda: self.server.job_manager.get(job_id))
         return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
-    def do_POST(self):  # pylint: disable=invalid-name
-        """Handle the offline plan endpoint."""
+    def do_POST(self):  # pylint: disable=invalid-name,too-many-return-statements
+        """Handle preview and asynchronous build-job endpoints."""
         request = urlsplit(self.path)
-        if request.path != "/api/plan":
+        if (request.path not in ("/api/plan", "/api/jobs")
+                and not request.path.startswith("/api/jobs/")):
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
         if not self._authorized():
             return self._json(HTTPStatus.FORBIDDEN, {"error": "invalid GUI token"})
@@ -71,7 +75,15 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
             payload = self._read_json()
         except service.ServiceInputError as error:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-        return self._api(lambda: routes.plan_payload(payload))
+        if request.path == "/api/plan":
+            return self._api(lambda: routes.plan_payload(payload))
+        if request.path == "/api/jobs":
+            return self._api(lambda: self.server.job_manager.start(payload),
+                             HTTPStatus.ACCEPTED)
+        if request.path.endswith("/cancel"):
+            job_id = unquote(request.path.removeprefix("/api/jobs/").removesuffix("/cancel"))
+            return self._api(lambda: self.server.job_manager.cancel(job_id))
+        return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def _authorized(self):
         return secrets.compare_digest(
@@ -98,12 +110,12 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise service.ServiceInputError("Request body must be valid JSON") from error
 
-    def _api(self, callback):
+    def _api(self, callback, status=HTTPStatus.OK):
         try:
             payload = callback()
-        except service.ServiceInputError as error:
+        except (service.ServiceInputError, jobs.JobError) as error:
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-        return self._json(HTTPStatus.OK, payload)
+        return self._json(status, payload)
 
     def _static(self, name):
         resource = _static_file(name)
@@ -142,6 +154,7 @@ class GuiServer(ThreadingHTTPServer):
         validate_host(host)
         super().__init__((host, port), GuiRequestHandler)
         self.token = token or secrets.token_urlsafe(32)
+        self.job_manager = jobs.JobManager()
 
     @property
     def url(self):

@@ -6,6 +6,10 @@ const kosPathRow = document.querySelector("#kos-path-row");
 const status = document.querySelector("#status");
 const planCard = document.querySelector("#plan-card");
 const previewButton = document.querySelector("#preview");
+const startButton = document.querySelector("#start-build");
+const cancelButton = document.querySelector("#cancel-build");
+const jobLog = document.querySelector("#job-log");
+let currentJobId = null;
 
 function updateFields() {
   const fullImage = buildType.value === "kos-image";
@@ -26,7 +30,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, {...options, headers});
   const data = await response.json().catch(() => ({error: "Invalid server response"}));
   if (!response.ok) {
-    throw new Error(data.error || `Request failed (HTTP ${response.status})`);
+    throw new Error(data.error || "Request failed (HTTP " + response.status + ")");
   }
   return data;
 }
@@ -48,7 +52,7 @@ function formPayload() {
       ["gldc_ref", "gldc-ref"],
       ["base_image", "base-image"],
     ]) {
-      const value = document.querySelector(`#${id}`).value;
+      const value = document.querySelector("#" + id).value;
       if (value) payload[name] = value;
     }
   }
@@ -56,7 +60,7 @@ function formPayload() {
 }
 
 function fillOptions(listId, entries) {
-  const list = document.querySelector(`#${listId}`);
+  const list = document.querySelector("#" + listId);
   list.replaceChildren(...entries.map(entry => {
     const option = document.createElement("option");
     option.value = entry.ref || entry.name;
@@ -70,7 +74,8 @@ async function discoverProfiles() {
   try {
     const entries = await api("/api/profiles");
     fillOptions("profiles", entries);
-    setStatus(`Found ${entries.length} profiles. Choose one or type a custom value.`);
+    setStatus("Found " + entries.length +
+      " profiles. Choose one or type a custom value.");
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -78,11 +83,11 @@ async function discoverProfiles() {
 
 async function discoverSnapshots(button) {
   const source = button.dataset.source;
-  setStatus(`Discovering ${source} refs...`);
+  setStatus("Discovering " + source + " refs...");
   try {
-    const entries = await api(`/api/snapshots/${encodeURIComponent(source)}`);
+    const entries = await api("/api/snapshots/" + encodeURIComponent(source));
     fillOptions(button.dataset.target, entries);
-    setStatus(`Found ${entries.length} ${source} refs.`);
+    setStatus("Found " + entries.length + " " + source + " refs.");
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -91,6 +96,9 @@ async function discoverSnapshots(button) {
 async function preview(event) {
   event.preventDefault();
   previewButton.disabled = true;
+  startButton.hidden = true;
+  cancelButton.hidden = true;
+  jobLog.hidden = true;
   setStatus("Preparing build plan...");
   planCard.hidden = true;
   try {
@@ -104,6 +112,7 @@ async function preview(event) {
       result.base_image || result.source.path;
     document.querySelector("#plan-command").textContent = result.plan.display_command;
     planCard.hidden = false;
+    startButton.hidden = buildType.value !== "dc-chain";
     setStatus("Plan ready. No Docker build has started.");
   } catch (error) {
     setStatus(error.message, true);
@@ -112,10 +121,69 @@ async function preview(event) {
   }
 }
 
+async function pollJob() {
+  if (!currentJobId) return;
+  try {
+    const job = await api("/api/jobs/" + currentJobId);
+    jobLog.textContent = job.logs.join("\n");
+    jobLog.hidden = false;
+    if (["succeeded", "failed", "cancelled"].includes(job.state)) {
+      startButton.disabled = false;
+      cancelButton.hidden = true;
+      if (job.state === "succeeded") {
+        setStatus("Build completed: " + job.image);
+      } else {
+        setStatus(job.error || "Build " + job.state + ".", job.state === "failed");
+      }
+      return;
+    }
+    cancelButton.hidden = false;
+    setStatus(job.state === "cancelling" ? "Cancelling build..." : "Build running...");
+    window.setTimeout(pollJob, 500);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function startBuild() {
+  startButton.disabled = true;
+  setStatus("Starting Docker build...");
+  try {
+    const job = await api("/api/jobs", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(formPayload()),
+    });
+    currentJobId = job.job_id;
+    await pollJob();
+  } catch (error) {
+    startButton.disabled = false;
+    setStatus(error.message, true);
+  }
+}
+
+async function cancelBuild() {
+  if (!currentJobId) return;
+  cancelButton.disabled = true;
+  try {
+    await api("/api/jobs/" + currentJobId + "/cancel", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: "{}",
+    });
+    setStatus("Cancellation requested...");
+  } catch (error) {
+    cancelButton.disabled = false;
+    setStatus(error.message, true);
+  }
+}
+
 buildType.addEventListener("change", updateFields);
 document.querySelector("#discover-profiles").addEventListener("click", discoverProfiles);
 document.querySelectorAll(".discover").forEach(button => {
   button.addEventListener("click", () => discoverSnapshots(button));
 });
+startButton.addEventListener("click", startBuild);
+cancelButton.addEventListener("click", cancelBuild);
 form.addEventListener("submit", preview);
 updateFields();

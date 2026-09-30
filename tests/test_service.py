@@ -26,7 +26,9 @@ class ServicePlanTests(unittest.TestCase):
         )
         self.assertEqual(result["plan"]["image"], expected.image)
         self.assertEqual(result["plan"]["command"], list(expected.command))
-        self.assertEqual(result["source"], {"mode": "local", "path": "/tmp/local kos"})
+        self.assertEqual(result["source"], {
+            "mode": "local", "path": "/tmp/local kos", "requested_ref": None,
+        })
         json.dumps(result)
 
     def test_full_image_plan_matches_shared_builder(self):
