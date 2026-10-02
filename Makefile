@@ -1,6 +1,9 @@
 UV ?= uv
 
-.PHONY: lint ruff test test-package create-env create-dev-env
+.PHONY: gui lint ruff test test-package create-env create-dev-env
+
+gui:
+	$(UV) run --locked --no-dev dcdocker gui
 
 lint: ruff
 	$(UV) run --locked python -m pylint src/dcdocker src/dcdocker/assets/kos-ready/source_build.py build_dc_toolchain_image.py build_dc_kos_full_image.py tests
