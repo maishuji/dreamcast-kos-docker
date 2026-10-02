@@ -95,8 +95,10 @@ For contributor setup, tests, linting, package checks, and CI, see the
 Start the local browser interface from the repository environment:
 
 ```sh
-uv run --locked --no-dev dcdocker gui
+make gui
 ```
+
+This runs `uv run --locked --no-dev dcdocker gui`.
 
 The GUI binds to loopback, opens a browser window, and uses the same Docker
 daemon and build configuration as the CLI. Use `--no-browser` to print the
