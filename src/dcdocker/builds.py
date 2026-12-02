@@ -118,8 +118,9 @@ def plan_full_image(spec, build_context):
     return BuildPlan(image, command)
 
 
-def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None):
+def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None, runner=None):
     """Keep owned sources alive throughout Docker execution and clean up on exit."""
+    runner = docker.execute_build if runner is None else runner
     report = provenance.new_report("dc-chain", spec, plan_toolchain(spec, "<fresh-kos>"))
     report["sources"]["kos"] = {
         "repository": defaults.KOS_REPOSITORY if kos_path is None else None,
@@ -145,16 +146,19 @@ def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None):
                   f"dc_chain_profile: {spec.profile}")
             print(f"Running command: {docker.display_command(plan.command)}")
             if metadata_file is None:
-                docker.execute_build(plan.command, "Toolchain Docker build")
+                runner(plan.command, "Toolchain Docker build")
             else:
                 docker.recorded_build(plan.command, report, description="Toolchain Docker build")
     print(f"Successfully built Docker image: {plan.image}")
 
 
-def build_full_image(spec, plan, metadata_file=None):
+def build_full_image(spec, plan, metadata_file=None, runner=None):
     """Read source evidence from the output image only when a report was requested."""
     if metadata_file is None:
-        docker.execute_build(plan.command)
+        if runner is None:
+            docker.execute_build(plan.command)
+        else:
+            runner(plan.command, "Docker build")
         return
     report = provenance.new_report("kos-image", spec, plan)
     report["profile"] = None  # An image tag does not prove the compiler profile in that image.

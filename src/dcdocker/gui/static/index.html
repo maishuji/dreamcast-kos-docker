@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dcdocker GUI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <p class="eyebrow">Dreamcast development images</p>
+      <h1>dcdocker</h1>
+      <p class="lede">Prepare a KallistiOS toolchain or development image.</p>
+    </header>
+
+    <form id="build-form">
+      <section class="card">
+        <h2>Build</h2>
+        <label>
+          Image type
+          <select id="build-type" name="build_type">
+            <option value="dc-chain">Compiler toolchain</option>
+            <option value="kos-image">Complete KOS image</option>
+          </select>
+        </label>
+        <label>
+          Output namespace
+          <input id="namespace" name="namespace" placeholder="yourname" autocomplete="off">
+        </label>
+        <label class="check">
+          <input id="gdb" name="gdb" type="checkbox">
+          Include GDB support
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Inputs</h2>
+        <label>
+          Profile or toolchain tag
+          <input id="profile" name="profile" value="16.2.0" list="profiles"
+                 autocomplete="off">
+        </label>
+        <button id="discover-profiles" class="secondary" type="button">
+          Discover profiles
+        </button>
+        <datalist id="profiles"></datalist>
+
+        <label id="kos-path-row">
+          Local KallistiOS path <span class="muted">(optional)</span>
+          <input id="kos-path" name="kos_path" placeholder="/path/to/KallistiOS"
+                 autocomplete="off">
+        </label>
+
+        <div id="full-image-fields" hidden>
+          <div class="ref-control">
+            <label>
+              KOS ref
+              <input id="kos-ref" name="kos_ref" value="master" list="kos-options"
+                     autocomplete="off">
+            </label>
+            <button class="secondary discover" type="button"
+                    data-source="kos" data-target="kos-options">Discover KOS refs</button>
+            <datalist id="kos-options"></datalist>
+          </div>
+          <div class="ref-control">
+            <label>
+              kos-ports ref
+              <input id="kos-ports-ref" name="kos_ports_ref" value="master"
+                     list="kos-ports-options" autocomplete="off">
+            </label>
+            <button class="secondary discover" type="button"
+                    data-source="kos-ports" data-target="kos-ports-options">
+              Discover kos-ports refs
+            </button>
+            <datalist id="kos-ports-options"></datalist>
+          </div>
+          <div class="ref-control">
+            <label>
+              GLdc ref
+              <input id="gldc-ref" name="gldc_ref" value="master" list="gldc-options"
+                     autocomplete="off">
+            </label>
+            <button class="secondary discover" type="button"
+                    data-source="gldc" data-target="gldc-options">Discover GLdc refs</button>
+            <datalist id="gldc-options"></datalist>
+          </div>
+          <label>
+            Base image <span class="muted">(optional)</span>
+            <input id="base-image" name="base_image"
+                   placeholder="maishuji/dc-chain:16.2.0" autocomplete="off">
+          </label>
+        </div>
+      </section>
+
+      <button id="preview" type="submit">Preview build plan</button>
+    </form>
+
+    <p id="status" class="status" role="status">
+      Enter the build inputs, then preview the Docker plan.
+    </p>
+
+    <section id="plan-card" class="card" hidden>
+      <h2>Preview</h2>
+      <p><strong>Output image:</strong> <span id="plan-image"></span></p>
+      <p><strong>Base image:</strong> <span id="plan-base"></span></p>
+      <pre id="plan-command"></pre>
+      <div class="actions">
+        <button id="start-build" type="button" hidden>Build toolchain</button>
+        <button id="cancel-build" class="danger" type="button" hidden>Cancel build</button>
+      </div>
+      <pre id="job-log" hidden></pre>
+    </section>
+
+    <p class="hint">For automation, use the dcdocker CLI.</p>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,150 @@
+"""Asynchronous GUI job and streamed Docker execution contracts."""
+
+# pylint: disable=missing-function-docstring,duplicate-code
+
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from dcdocker import docker
+from dcdocker.gui import jobs
+
+
+PAYLOAD = {
+    "build_type": "dc-chain",
+    "namespace": "test",
+    "profile": "16.2.0",
+    "gdb": False,
+}
+
+
+def wait_for(manager, job_id, state):
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        snapshot = manager.get(job_id)
+        if snapshot["state"] == state:
+            return snapshot
+        time.sleep(0.01)
+    raise AssertionError(f"job did not reach {state}: {snapshot}")
+
+
+def fake_build(_spec, _kos_path, *, runner, **_kwargs):
+    runner(("docker", "build"), "Toolchain Docker build")
+
+
+class JobManagerTests(unittest.TestCase):
+    """Exercise asynchronous success, failure, and cancellation."""
+    def test_successful_job_streams_output_and_reports_image(self):
+        def stream(_command, on_output, **_kwargs):
+            on_output("docker output")
+
+        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            result = wait_for(manager, started["job_id"], "succeeded")
+
+        self.assertEqual(result["image"], "test/dc-chain:16.2.0")
+        self.assertEqual(result["logs"], ["docker output"])
+        self.assertIsNotNone(result["started_at"])
+        self.assertIsNotNone(result["finished_at"])
+
+    def test_failed_job_preserves_error(self):
+        with patch("dcdocker.gui.jobs.builds.build_toolchain",
+                   side_effect=RuntimeError("source failed")):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            result = wait_for(manager, started["job_id"], "failed")
+
+        self.assertEqual(result["error"], "source failed")
+
+    def test_cancelled_job_sets_event_and_terminal_state(self):
+        running = threading.Event()
+
+        def stream(_command, on_output, cancel_event, **_kwargs):
+            on_output("starting")
+            running.set()
+            cancel_event.wait(2)
+            raise docker.BuildCancelled()
+
+        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            self.assertTrue(running.wait(1))
+            cancelled = manager.cancel(started["job_id"])
+            result = wait_for(manager, started["job_id"], "cancelled")
+
+        self.assertTrue(cancelled["cancel_requested"])
+        self.assertTrue(result["cancel_requested"])
+        self.assertEqual(result["logs"], ["starting"])
+
+    def test_only_one_nonterminal_job_is_allowed(self):
+        running = threading.Event()
+        release = threading.Event()
+
+        def stream(_command, **_kwargs):
+            running.set()
+            release.wait(2)
+
+        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            self.assertTrue(running.wait(1))
+            with self.assertRaises(jobs.JobError):
+                manager.start(PAYLOAD)
+            release.set()
+            wait_for(manager, started["job_id"], "succeeded")
+
+
+    def test_full_image_job_uses_temporary_context(self):
+        context = unittest.mock.MagicMock()
+        context.__enter__.return_value = "/tmp/gui-context"
+        context.__exit__.return_value = False
+
+        def fake_full(_spec, _plan, *, runner=None, **_kwargs):
+            runner(("docker", "build"), "Docker build")
+
+        def stream(_command, on_output, **_kwargs):
+            on_output("full image output")
+
+        payload = {
+            "build_type": "kos-image",
+            "namespace": "test",
+            "profile": "16.2.0",
+            "kos_ref": "master",
+            "kos_ports_ref": "master",
+            "gldc_ref": "master",
+        }
+        with (patch("dcdocker.gui.jobs.sources.ready_context", return_value=context),
+              patch("dcdocker.gui.jobs.builds.build_full_image", side_effect=fake_full),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+            manager = jobs.JobManager()
+            started = manager.start(payload)
+            result = wait_for(manager, started["job_id"], "succeeded")
+
+        context.__enter__.assert_called_once()
+        context.__exit__.assert_called_once()
+        self.assertEqual(result["image"], "test/dc-kos-image:16.2.0-latest")
+        self.assertEqual(result["logs"], ["full image output"])
+
+class StreamingDockerTests(unittest.TestCase):
+    """Verify Docker output is forwarded without shell interpretation."""
+    def test_streaming_runner_forwards_combined_output(self):
+        process = unittest.mock.Mock()
+        process.pid = 123
+        process.stdout = iter(("first\n", "second\n"))
+        process.wait.return_value = 0
+        with patch("dcdocker.docker.subprocess.Popen", return_value=process) as popen:
+            output = []
+            docker.execute_build_streaming(("docker", "build"), output.append)
+        self.assertEqual(output, ["first", "second"])
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs["stderr"], docker.subprocess.STDOUT)
+        self.assertFalse(popen.call_args.kwargs["shell"])
+
+
+if __name__ == "__main__":
+    unittest.main()

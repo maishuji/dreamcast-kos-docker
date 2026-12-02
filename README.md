@@ -90,6 +90,26 @@ base image, or build mode.
 For contributor setup, tests, linting, package checks, and CI, see the
 [developer guide](docs/development.md).
 
+### Use the Local GUI
+
+Start the local browser interface from the repository environment:
+
+```sh
+make gui
+```
+
+This runs `uv run --locked --no-dev dcdocker gui`.
+
+The GUI binds to loopback, opens a browser window, and uses the same Docker
+daemon and build configuration as the CLI. Use `--no-browser` to print the
+local URL instead, or `--host 127.0.0.1 --port 8080` to choose the listening
+address and port.
+
+It supports toolchain and full-image builds, source discovery, plan previews,
+live build logs, and cancellation. Discovery and preview do not start Docker;
+Build starts one local job at a time. Closing the browser does not cancel a
+running job. Keep the CLI for scripts and other unattended automation.
+
 ### List Profiles and Snapshots
 
 List available Dreamcast toolchain profiles:

@@ -1,0 +1,220 @@
+"""In-memory GUI build jobs with streamed output and cancellation."""
+
+from contextlib import redirect_stdout
+from dataclasses import dataclass, field
+from io import TextIOBase
+import threading
+import time
+import uuid
+
+from dcdocker import builds, docker, service, sources
+
+
+MAX_LOG_LINES = 2000
+MAX_LOG_LINE_LENGTH = 16 * 1024
+TERMINAL_STATES = frozenset(("succeeded", "failed", "cancelled"))
+
+
+class JobError(ValueError):
+    """A client-visible job request or state error."""
+
+
+class JobNotFound(JobError):
+    """The requested job does not exist in this GUI process."""
+
+
+@dataclass
+class _Job:  # pylint: disable=too-many-instance-attributes
+    job_id: str
+    image: str
+    command: tuple[str, ...]
+    state: str = "created"
+    logs: list[str] = field(default_factory=list)
+    error: str | None = None
+    started_at: float | None = None
+    finished_at: float | None = None
+    cancel_requested: bool = False
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def append_log(self, line):
+        """Append bounded, text-only output from Docker or the build orchestration."""
+        value = str(line).rstrip("\r\n")
+        if not value:
+            return
+        value = value[:MAX_LOG_LINE_LENGTH]
+        with self.lock:
+            self.logs.append(value)
+            if len(self.logs) > MAX_LOG_LINES:
+                del self.logs[:-MAX_LOG_LINES]
+
+    def set_plan(self, image, command):
+        """Replace a placeholder plan with the live build-context plan."""
+        with self.lock:
+            self.image = image
+            self.command = tuple(command)
+
+    def begin(self):
+        """Enter running state unless cancellation arrived before the worker ran."""
+        with self.lock:
+            if self.cancel_requested:
+                return False
+            self.state = "running"
+            self.started_at = time.time()
+            return True
+
+    def set_state(self, state, error=None):
+        """Update lifecycle state and timestamps atomically."""
+        with self.lock:
+            self.state = state
+            self.error = error
+            if state == "running":
+                self.started_at = time.time()
+            if state in TERMINAL_STATES:
+                self.finished_at = time.time()
+
+    def snapshot(self):
+        """Return a JSON-safe copy of the current job state."""
+        with self.lock:
+            return {
+                "job_id": self.job_id,
+                "state": self.state,
+                "image": self.image,
+                "command": list(self.command),
+                "logs": list(self.logs),
+                "error": self.error,
+                "started_at": self.started_at,
+                "finished_at": self.finished_at,
+                "cancel_requested": self.cancel_requested,
+            }
+
+
+class _JobOutput(TextIOBase):
+    """Text stream adapter for build functions that still use print()."""
+
+    def __init__(self, job):
+        super().__init__()
+        self.job = job
+
+    def write(self, text):
+        for line in text.splitlines():
+            self.job.append_log(line)
+        return len(text)
+
+    def flush(self):
+        return None
+
+
+class JobManager:
+    """Own at most one active build while retaining completed job summaries."""
+
+    def __init__(self):
+        self._jobs = {}
+        self._active = None
+        self._lock = threading.Lock()
+
+    def start(self, payload):
+        """Validate and start a build job without blocking the HTTP request."""
+        if not isinstance(payload, dict):
+            raise JobError("Build request must be a JSON object")
+        build_type = payload.get("build_type")
+        if build_type not in ("dc-chain", "kos-image"):
+            raise JobError("build_type must be 'dc-chain' or 'kos-image'")
+        plan = service.plan_build(payload)
+        if build_type == "dc-chain":
+            spec, kos_path, kos_ref = service.toolchain_inputs(payload)
+            target = self._run_toolchain
+            arguments = (spec, kos_path, kos_ref)
+        else:
+            spec = service.full_image_inputs(payload)
+            target = self._run_full_image
+            arguments = (spec,)
+        with self._lock:
+            if self._active is not None:
+                active = self._jobs[self._active]
+                if active.state not in TERMINAL_STATES:
+                    raise JobError("Another build is already running")
+            job = _Job(
+                uuid.uuid4().hex,
+                plan["plan"]["image"],
+                tuple(plan["plan"]["command"]),
+            )
+            self._jobs[job.job_id] = job
+            self._active = job.job_id
+        thread = threading.Thread(
+            target=target,
+            args=(job, *arguments),
+            daemon=True,
+        )
+        thread.start()
+        return job.snapshot()
+
+    def get(self, job_id):
+        """Return a job snapshot or a stable not-found error."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            raise JobNotFound(f"Unknown job: {job_id}")
+        return job.snapshot()
+
+    def cancel(self, job_id):
+        """Request cancellation; the worker performs process cleanup."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            raise JobNotFound(f"Unknown job: {job_id}")
+        with job.lock:
+            if job.state not in TERMINAL_STATES:
+                job.cancel_requested = True
+                job.state = "cancelling"
+                job.cancel_event.set()
+        return job.snapshot()
+
+    def _runner(self, job):
+        def runner(command, description):
+            return docker.execute_build_streaming(
+                command,
+                on_output=job.append_log,
+                cancel_event=job.cancel_event,
+                description=description,
+            )
+        return runner
+
+    def _run_toolchain(self, job, spec, kos_path, kos_ref):
+        def build():
+            builds.build_toolchain(
+                spec,
+                kos_path,
+                kos_ref=kos_ref,
+                runner=self._runner(job),
+            )
+        self._run(job, build)
+
+    def _run_full_image(self, job, spec):
+        def build():
+            with sources.ready_context() as build_context:
+                plan = builds.plan_full_image(spec, build_context)
+                job.set_plan(plan.image, plan.command)
+                builds.build_full_image(spec, plan, runner=self._runner(job))
+        self._run(job, build)
+
+    def _run(self, job, build):
+        if not job.begin():
+            job.set_state("cancelled")
+            with self._lock:
+                if self._active == job.job_id:
+                    self._active = None
+            return
+        try:
+            with redirect_stdout(_JobOutput(job)):
+                build()
+        except docker.BuildCancelled:
+            job.set_state("cancelled")
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            job.set_state("failed", str(error))
+        else:
+            job.set_state("succeeded")
+        finally:
+            with self._lock:
+                if self._active == job.job_id:
+                    self._active = None
