@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=dcdocker
+GenericName=Dreamcast KOS Image Builder
+Comment=Build Dreamcast KallistiOS Docker images from a local browser interface
+Exec=@BINDIR@/dcdocker gui
+Icon=dcdocker
+Terminal=true
+Categories=Development;
+Keywords=Dreamcast;KallistiOS;KOS;Docker;

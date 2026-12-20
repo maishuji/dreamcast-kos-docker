@@ -90,6 +90,36 @@ base image, or build mode.
 For contributor setup, tests, linting, package checks, and CI, see the
 [developer guide](docs/development.md).
 
+### Install System-Wide (Linux)
+
+Install the `dcdocker` command and a desktop launcher for the GUI for all
+users:
+
+```sh
+make install-bundle
+sudo make install
+```
+
+`make install-bundle` runs as your user and uses uv to build a self-contained
+environment in `build/install/` from the locked dependencies, so root does not
+need uv. `sudo make install` copies it to `/usr/local/lib/dcdocker` and adds:
+
+- `/usr/local/bin/dcdocker`: the CLI; `dcdocker gui` starts the GUI.
+- `/usr/local/share/applications/dcdocker.desktop`: a menu entry that runs
+  `dcdocker gui` in a terminal. Close the terminal or press Ctrl+C to stop the
+  GUI server.
+- `/usr/local/share/icons/hicolor/scalable/apps/dcdocker.svg`: the launcher
+  icon.
+
+The environment uses the system `python3` (3.11 or newer). Interpreters
+managed by uv are not used because other users may not be able to read them.
+Choose another interpreter with `INSTALL_PYTHON=/usr/bin/python3.12`. Set
+`PREFIX=$HOME/.local` to install for your user only, without `sudo`. For
+packaging, use `DESTDIR` to stage the files.
+
+After you pull changes, run both commands again. Remove the installation with
+`sudo make uninstall`, using the same `PREFIX`.
+
 ### Use the Local GUI
 
 Start the local browser interface from the repository environment:
@@ -98,7 +128,9 @@ Start the local browser interface from the repository environment:
 make gui
 ```
 
-This runs `uv run --locked --no-dev dcdocker gui`.
+This runs `uv run --locked --no-dev dcdocker gui`. After a
+[system-wide installation](#install-system-wide-linux), run `dcdocker gui` or
+choose **dcdocker** in the application menu.
 
 The GUI binds to loopback, opens a browser window, and uses the same Docker
 daemon and build configuration as the CLI. Use `--no-browser` to print the
