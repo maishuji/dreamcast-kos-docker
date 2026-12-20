@@ -101,8 +101,8 @@ sudo make install
 
 `make install-bundle` runs as your user and uses uv to build a self-contained
 environment in `build/install/` from the locked dependencies, so root does not
-need uv. It also checks that Qt loads. `sudo make install` copies the
-environment to `/usr/local/lib/dcdocker` and adds:
+need uv. It also checks that Qt loads without a display and warns about
+missing system libraries. `sudo make install` copies the environment to `/usr/local/lib/dcdocker` and adds:
 
 - `/usr/local/bin/dcdocker`: the CLI.
 - `/usr/local/bin/dcdocker-desktop`: the desktop app.
@@ -112,8 +112,8 @@ environment to `/usr/local/lib/dcdocker` and adds:
 
 The desktop app adds about 250 MB (Qt 6). For the CLI and the browser GUI only
 (about 5 MB, no menu entry), build the bundle with
-`make install-bundle INSTALL_EXTRAS=`. Run `make clean-install-bundle` first
-when you switch between the two.
+`make install-bundle INSTALL_EXTRAS=`. Switching between the two rebuilds the
+bundle.
 
 The environment uses `/usr/bin/python3`, which must be Python 3.11 or newer.
 Interpreters under a home directory (uv-managed, pyenv, conda) are avoided
@@ -182,7 +182,8 @@ dcdocker gui --web  # after installation
 ```
 
 `dcdocker gui` starts the browser GUI automatically when the desktop app is
-not installed. The browser GUI binds to loopback and opens a browser window.
+not installed, Qt cannot load, or no display is available (for example over
+SSH). The browser GUI binds to loopback and opens a browser window.
 Use `--no-browser` to print the local URL instead, or
 `--host 127.0.0.1 --port 8080` to choose the listening address and port; any
 of these options also selects the browser GUI.
