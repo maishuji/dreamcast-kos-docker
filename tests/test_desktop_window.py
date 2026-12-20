@@ -5,20 +5,36 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sys
 import threading
 import time
 import unittest
 from unittest.mock import patch
 
-from dcdocker.desktop import app, controller
+from dcdocker import service
+from dcdocker.desktop import app, controller, session
 
 try:
+    from PySide6.QtCore import QObject
     from PySide6.QtWidgets import QApplication
 except ImportError:  # pragma: no cover - the desktop extra is optional
     QApplication = None
+    QObject = object
 
 # Before the QApplication exists: run headless unless a platform was chosen.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_STATE = TemporaryDirectory(prefix="dcdocker-test-state-")  # pylint: disable=consider-using-with
+_STATE_PATCH = patch.dict(os.environ, {"XDG_STATE_HOME": _STATE.name})
+
+
+def setUpModule():  # pylint: disable=invalid-name
+    """Keep history reads and logs out of the real user state directory."""
+    _STATE_PATCH.start()
+
+
+def tearDownModule():  # pylint: disable=invalid-name
+    _STATE_PATCH.stop()
+    _STATE.cleanup()
 
 
 def wait_until(condition, timeout=5):
@@ -148,6 +164,293 @@ class WindowTests(unittest.TestCase):
             self.window.discover_refs("gldc")
             self.assertTrue(wait_until(lambda: "offline" in self.window.status.text()))
         self.assertTrue(self.window.discover_ref_buttons["gldc"].isEnabled())
+
+
+class FakeSession:  # pylint: disable=too-many-instance-attributes
+    """Scripted stand-in for session.BuildSession."""
+
+    def __init__(self, updates=(), history=()):
+        self.updates = list(updates)
+        self.records = list(history)
+        self.active = False
+        self.started = []
+        self.cancelled = False
+        self.shutdown_calls = 0
+        self.shutdown_result = True
+
+    def start(self, state):
+        self.started.append(state)
+        self.active = True
+        return {"job_id": "job", "image": "me/dc-chain:16.2.0"}
+
+    def poll(self):
+        if not self.updates:
+            return session.Update({"state": "running"}, [], 0, False)
+        update = self.updates.pop(0)
+        if update.finished:
+            self.active = False
+        return update
+
+    def cancel(self):
+        self.cancelled = True
+
+    def history(self, limit=50):  # pylint: disable=unused-argument
+        return self.records
+
+    def shutdown(self, timeout=15):  # pylint: disable=unused-argument
+        self.shutdown_calls += 1
+        self.active = False
+        return self.shutdown_result
+
+
+FAILED = {"state": "failed", "image": "me/dc-chain:16.2.0", "exit_code": 2,
+          "error": "Toolchain Docker build failed (exit code 2).",
+          "log_path": "/logs/build.log", "log_error": None,
+          "summary": {"headline": "main.c:1:1: error: boom", "step": "#7 [4/6] RUN make",
+                      "exit_code": 2, "excerpt": ["main.c:1:1: error: boom"], "tail": []}}
+
+
+@unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")
+class BuildWindowTests(unittest.TestCase):
+    """Builds, failures, notifications, history and closing (PRD M4)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or app.create_application(["test"])
+
+    def make_window(self, fake):
+        # pylint: disable-next=import-outside-toplevel
+        from dcdocker.desktop.window import MainWindow
+        directory = TemporaryDirectory()  # pylint: disable=consider-using-with
+        self.addCleanup(directory.cleanup)
+        window = MainWindow(settings_path=Path(directory.name) / "desktop.json",
+                            build_session=fake)
+        window.notifications = []
+        window.notifier = lambda *args: window.notifications.append(args)
+        window.set_state(controller.FormState(namespace="me"))
+        self.addCleanup(window.deleteLater)
+        return window
+
+    def test_build_streams_output_and_reports_failure(self):
+        fake = FakeSession(updates=[
+            session.Update({"state": "running"}, ["step 1", "step 2"], 0, False),
+            session.Update(FAILED, ["main.c:1:1: error: boom"], 3, True),
+        ])
+        window = self.make_window(fake)
+        window.start_build()
+        self.assertFalse(window.build_button.isEnabled())
+        self.assertFalse(window.cancel_button.isHidden())
+        self.assertIn("building", window.windowTitle())
+        window.poll_build()
+        window.poll_build()
+        text = window.build_panel.log.toPlainText()
+        self.assertIn("step 1\nstep 2", text)
+        self.assertIn("3 lines skipped", text)
+        self.assertTrue(window.build_button.isEnabled())
+        self.assertTrue(window.cancel_button.isHidden())
+        self.assertFalse(window.build_panel.failure.isHidden())
+        self.assertIn("error: boom", window.build_panel.failure.headline.text())
+        self.assertIn("Exit code: 2", window.build_panel.failure.details.text())
+        self.assertFalse(window.poll_timer.isActive())
+
+    def test_inactive_window_is_notified(self):
+        fake = FakeSession(updates=[session.Update(FAILED, [], 0, True)])
+        window = self.make_window(fake)
+        window.start_build()
+        with patch.object(window, "isActiveWindow", return_value=False):
+            window.poll_build()
+        self.assertEqual(window.notifications,
+                         [("Build failed", "me/dc-chain:16.2.0\nmain.c:1:1: error: boom", True)])
+
+    def test_active_window_is_not_notified(self):
+        done = {"state": "succeeded", "image": "me/dc-chain:16.2.0"}
+        fake = FakeSession(updates=[session.Update(done, [], 0, True)])
+        window = self.make_window(fake)
+        window.start_build()
+        with patch.object(window, "isActiveWindow", return_value=True):
+            window.poll_build()
+        self.assertEqual(window.notifications, [])
+        self.assertIn("Build succeeded", window.status.text())
+
+    def test_invalid_form_does_not_start(self):
+        fake = FakeSession()
+        window = self.make_window(fake)
+        window.set_state(controller.FormState(namespace=""))
+        error = service.ServiceInputError("namespace is required")
+        with patch.object(fake, "start", side_effect=error):
+            self.assertIsNone(window.start_build())
+        self.assertIn("namespace", window.status.text())
+        self.assertTrue(window.build_button.isEnabled())
+
+    def test_cancel_button_cancels(self):
+        fake = FakeSession()
+        window = self.make_window(fake)
+        window.start_build()
+        window.cancel_button.click()
+        self.assertTrue(fake.cancelled)
+        self.assertFalse(window.cancel_button.isEnabled())
+
+    def test_copy_error_puts_a_report_on_the_clipboard(self):
+        window = self.make_window(FakeSession())
+        window.build_panel.failure.show_failure(FAILED)
+        window.build_panel.failure.copy_button.click()
+        clipboard = QApplication.clipboard().text()
+        self.assertIn("Failing step: #7 [4/6] RUN make", clipboard)
+        self.assertIn("Full log: /logs/build.log", clipboard)
+
+    def test_history_is_shown(self):
+        records = [{"finished_at": 1766200000, "build_type": "dc-chain", "image": "me/x:1",
+                    "state": "failed", "duration": 185, "headline": "boom",
+                    "log_path": "/logs/a.log"}]
+        window = self.make_window(FakeSession(history=records))
+        self.assertEqual(window.history.rowCount(), 1)
+        self.assertEqual(window.history.item(0, 3).text(), "Failed")
+        self.assertEqual(window.history.item(0, 4).text(), "3 min 05 s")
+        opened = []
+        window.history.log_requested.connect(opened.append)
+        window.history.cellDoubleClicked.emit(0, 1)
+        self.assertEqual(opened, ["/logs/a.log"])
+
+    def test_odd_history_values_never_stop_the_app(self):
+        records = [
+            {"state": "failed", "duration": "12", "headline": 5},
+            {"state": ["x"], "duration": float("nan"), "finished_at": 1e20},
+            {"finished_at": float("nan"), "log_path": 3, "image": None, "build_type": {}},
+            "not a record",
+            {"state": "succeeded", "duration": True, "finished_at": -5},
+        ]
+        window = self.make_window(FakeSession(history=records))
+        self.assertEqual(window.history.rowCount(), 4)
+        self.assertEqual(window.history.item(0, 3).text(), "Failed")
+        self.assertEqual(window.history.item(0, 4).text(), "")
+
+    def test_signal_during_confirm_dialog_closes_it(self):
+        window = self.make_window(FakeSession())
+        window.start_build()
+        box = unittest.mock.Mock()
+        window._confirm_box = box  # pylint: disable=protected-access
+        window.request_quit(confirm=False)
+        box.reject.assert_called_once()
+
+    def test_no_notification_while_quitting(self):
+        done = {"state": "cancelled", "image": "me/dc-chain:16.2.0"}
+        fake = FakeSession(updates=[session.Update(done, [], 0, True)])
+        window = self.make_window(fake)
+        window.start_build()
+        window._shutting_down = True  # pylint: disable=protected-access
+        with patch.object(window, "isActiveWindow", return_value=False):
+            window.poll_build()
+        self.assertEqual(window.notifications, [])
+
+    def test_exception_hook_shows_one_dialog_at_a_time(self):
+        window = self.make_window(FakeSession())
+        shown = []
+        previous = sys.excepthook
+        self.addCleanup(setattr, sys, "excepthook", previous)
+        hook = app.install_exception_hook(window)
+
+        def exec_dialog(_box):
+            shown.append(True)
+            hook(RuntimeError, RuntimeError("again"), None)
+
+        with patch("PySide6.QtWidgets.QMessageBox.exec", exec_dialog):
+            hook(RuntimeError, RuntimeError("first"), None)
+            hook(RuntimeError, RuntimeError("later"), None)
+        self.assertEqual(len(shown), 2)
+
+    def test_close_while_building_can_be_declined(self):
+        fake = FakeSession()
+        window = self.make_window(fake)
+        window.show()
+        window.start_build()
+        with patch.object(window, "confirm_quit", return_value=False):
+            window.close()
+        self.assertTrue(window.isVisible())
+        self.assertEqual(fake.shutdown_calls, 0)
+        window.hide()
+
+    def test_close_while_building_cancels_then_quits(self):
+        fake = FakeSession()
+        window = self.make_window(fake)
+        window.show()
+        window.start_build()
+        with patch.object(window, "confirm_quit", return_value=True):
+            window.close()
+        self.assertTrue(wait_until(lambda: not window.isVisible()))
+        self.assertEqual(fake.shutdown_calls, 1)
+
+    def test_signal_quit_skips_the_dialog(self):
+        fake = FakeSession()
+        window = self.make_window(fake)
+        window.show()
+        window.start_build()
+        with patch.object(window, "confirm_quit") as confirm:
+            window.request_quit(confirm=False)
+            self.assertTrue(wait_until(lambda: not window.isVisible()))
+        confirm.assert_not_called()
+        self.assertEqual(fake.shutdown_calls, 1)
+
+    def test_shutdown_timeout_warns(self):
+        fake = FakeSession()
+        fake.shutdown_result = False
+        window = self.make_window(fake)
+        window.show()
+        window.start_build()
+        with patch("dcdocker.desktop.window.QMessageBox.warning") as warning:
+            window.request_quit(confirm=False)
+            self.assertTrue(wait_until(lambda: not window.isVisible()))
+        warning.assert_called_once()
+
+
+@unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")
+class SingleInstanceTests(unittest.TestCase):
+    """A second launch raises the first window (PRD F7)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or app.create_application(["test"])
+
+    def test_simultaneous_launch_does_not_steal_the_socket(self):
+        name = f"dcdocker-test-{os.getpid()}-{time.monotonic_ns()}"
+        first = app.claim_instance(name)
+        self.addCleanup(first.close)
+        raised = []
+        first.newConnection.connect(lambda: raised.append(first.nextPendingConnection()))
+        answered = []
+        thread = threading.Thread(target=lambda: answered.append(app.claim_instance(name)))
+        thread.start()
+        self.assertTrue(wait_until(lambda: raised))
+        thread.join(5)
+        self.assertEqual(answered, [None])
+        self.assertTrue(first.isListening())
+
+    def test_stale_socket_file_is_replaced(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "stale.sock")
+            Path(path).write_text("", encoding="utf-8")
+            server = app.claim_instance(path)
+            self.addCleanup(server.close)
+            self.assertTrue(server.isListening())
+
+    def test_second_launch_raises_the_window(self):
+        name = f"dcdocker-test-{os.getpid()}-{time.monotonic_ns()}"
+        self.assertFalse(app.raise_existing_instance(name, timeout_ms=100))
+
+        class Window(QObject):  # pylint: disable=too-few-public-methods
+            """Records raise requests."""
+            raised = 0
+
+            def bring_to_front(self):
+                self.raised += 1
+
+        window = Window()
+        server = app.listen_for_instances(window, name)
+        self.addCleanup(server.close)
+        answered = []
+        thread = threading.Thread(
+            target=lambda: answered.append(app.raise_existing_instance(name, 2000)))
+        thread.start()
+        self.assertTrue(wait_until(lambda: window.raised == 1))
+        thread.join(5)
+        self.assertEqual(answered, [True])
 
 
 if __name__ == "__main__":

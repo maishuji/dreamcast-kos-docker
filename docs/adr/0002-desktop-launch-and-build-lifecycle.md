@@ -26,8 +26,11 @@ active build and waits up to 15 seconds for cleanup. Git clones in
    tells the user to check `docker ps`. SIGTERM and SIGINT follow the same path
    as closing the window, without the dialog.
 3. **Single instance.** On startup the app connects to a per-user
-   `QLocalServer` name. If another instance answers, it asks it to raise its
-   window and exits.
+   `QLocalServer` socket (`$XDG_RUNTIME_DIR/dcdocker-desktop.sock` when
+   available). If another instance answers, it asks it to raise its window and
+   exits. Otherwise it listens, replacing a socket left by a crash. Qt's
+   `listen()` replaces an existing socket when access options are set, so the
+   app asks before it listens.
 4. **All output goes to the job.** Git commands run through a shared
    streaming runner, like Docker: output is piped into the job log and a
    cancel event stops the process group. The CLI keeps printing the same lines
@@ -38,15 +41,23 @@ active build and waits up to 15 seconds for cleanup. Git clones in
    Unhandled exceptions are logged and shown in an error dialog instead of
    being lost.
 6. **Notifications.** When a build succeeds, fails or is cancelled while the
-   window is inactive, send a desktop notification through the freedesktop
-   notification service (`org.freedesktop.Notifications` over QtDBus, which
-   Plasma and GNOME both provide). The notification has the result, the image
-   and, on failure, the first error line, plus an *Open log* action. If the
-   service is missing, fall back to `QSystemTrayIcon.showMessage`. A failure
-   also calls `QApplication.alert` to highlight the taskbar entry. The content
-   comes from ADR-0004. Checked on the reference machine: PySide6-Essentials
-   includes QtDBus, and Plasma 5.27's notification server reports the
-   `actions`, `persistence` and `body-hyperlinks` capabilities.
+   window is inactive, the app shows a desktop notification through its tray
+   icon (`QSystemTrayIcon.showMessage`). On Plasma and other StatusNotifierItem
+   desktops, Qt delivers it through the freedesktop notification service. The
+   notification has the result, the image and, on failure, the headline from
+   ADR-0004. Failures stay until dismissed and also call `QApplication.alert`
+   to highlight the taskbar entry. Clicking the notification or the tray icon
+   raises the window on the build log, where the failure panel offers *Open
+   log*, *Copy error* and *Show in folder*. No notification is sent while the
+   app is quitting.
+
+   *Amended during M4.* The first plan called `org.freedesktop.Notifications`
+   directly over QtDBus to get an *Open log* action. On the reference machine
+   Plasma rejected the call: `Notify` requires an unsigned `replaces_id`, and
+   PySide6 6.12 marshals Python integers as signed (`sisssasa{sv}i` instead of
+   `susssasa{sv}i`). It has no public API to force the type. Tray
+   notifications were tested on the same machine and work, so they became
+   the primary path. The *Open log* action moved into the window.
 
 ## Consequences
 

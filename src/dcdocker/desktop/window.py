@@ -2,16 +2,18 @@
 
 import threading
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
-    QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+    QSplitter, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from dcdocker import service
-from dcdocker.desktop import controller
+from dcdocker import jobs, service
+from dcdocker.desktop import controller, panels, session
+
+POLL_INTERVAL_MS = 500
 
 
 def error_message(error):
@@ -46,13 +48,17 @@ def _run_task(function, signals):
 
 
 class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
-    """Build form, discovery and plan preview (PRD F1-F3, F12)."""
+    """Build form, discovery, preview, builds and history (PRD F1-F12)."""
 
-    def __init__(self, settings_path=None):
+    def __init__(self, settings_path=None, build_session=None):
         super().__init__()
         self.settings_path = settings_path
+        self.session = build_session or session.BuildSession()
         self._tasks = set()
         self._closed = False
+        self._shutting_down = False
+        self._force_close = False
+        self._confirm_box = None
         self.setWindowTitle("dcdocker")
         self.resize(1100, 720)
 
@@ -71,18 +77,29 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.base_image = QLineEdit(placeholderText="Optional: default published toolchain")
         self.preview_button = QPushButton("Preview build plan")
         self.preview_button.setDefault(True)
+        self.build_button = QPushButton("Build")
+        self.cancel_button = QPushButton("Cancel build")
+        self.cancel_button.hide()
         self.status = QLabel(wordWrap=True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.plan = QPlainTextEdit(readOnly=True)
         self.plan.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.plan.setPlaceholderText("Preview a build plan to see the image and Docker command.")
+        self.build_panel = panels.BuildPanel()
+        self.history = panels.HistoryTable()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.plan, "Plan")
+        self.tabs.addTab(self.build_panel, "Build log")
+        self.tabs.addTab(self.history, "History")
+        self.poll_timer = QTimer(self, interval=POLL_INTERVAL_MS)
+        self.tray = self._create_tray()
+        self.notifier = self._tray_notify
 
         self._layout()
         self._connect()
         self.set_state(controller.load_settings(settings_path))
         self.set_status("Fill in the build inputs, then preview the plan.")
+        self.refresh_history()
 
     @staticmethod
     def _editable_combo():
@@ -129,6 +146,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         column.addWidget(build)
         column.addWidget(inputs)
         column.addWidget(self.preview_button)
+        column.addWidget(self._row(self.build_button, self.cancel_button))
         column.addWidget(self.status)
         column.addStretch(1)
         scroll = QScrollArea(widgetResizable=True)
@@ -152,6 +170,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         for source, button in self.discover_ref_buttons.items():
             button.clicked.connect(lambda _checked=False, s=source: self.discover_refs(s))
         self.preview_button.clicked.connect(self.preview)
+        self.build_button.clicked.connect(self.start_build)
+        self.cancel_button.clicked.connect(self.cancel_build)
+        self.poll_timer.timeout.connect(self.poll_build)
+        self.history.log_requested.connect(panels.open_path)
 
     # State ---------------------------------------------------------------
 
@@ -278,8 +300,151 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         if directory:
             self.kos_path.setText(directory)
 
-    def closeEvent(self, event):  # pylint: disable=invalid-name
-        """Save the form when the window closes; ignore later task results."""
-        self._closed = True
+    # Builds --------------------------------------------------------------
+
+    def start_build(self):
+        """Start a build of the current form (PRD F4)."""
+        if self.session.active:
+            return None
+        try:
+            snapshot = self.session.start(self.state())
+        except (service.ServiceInputError, jobs.JobError) as error:
+            self.set_status(str(error), error=True)
+            return None
         self.save_settings()
+        self.build_panel.clear()
+        self.tabs.setCurrentWidget(self.build_panel)
+        self._set_building(True, snapshot["image"])
+        self.set_status(f"Building {snapshot['image']}…")
+        self.poll_timer.start()
+        return snapshot
+
+    def cancel_build(self):
+        """Ask the running build to stop."""
+        self.session.cancel()
+        self.cancel_button.setEnabled(False)
+        self.set_status("Cancelling build…")
+
+    def poll_build(self):
+        """Show new output; finish up when the build ends."""
+        update = self.session.poll()
+        if update is None:
+            self.poll_timer.stop()
+            return
+        self.build_panel.append(update.lines, update.skipped)
+        if update.finished:
+            self.poll_timer.stop()
+            self._set_building(False)
+            self._build_finished(update.snapshot)
+
+    def _set_building(self, building, image=None):
+        self.build_button.setEnabled(not building)
+        self.cancel_button.setVisible(building)
+        self.cancel_button.setEnabled(building)
+        self.setWindowTitle(f"dcdocker — building {image}" if building else "dcdocker")
+        if self.tray is not None:
+            self.tray.setToolTip(f"dcdocker: building {image}" if building else "dcdocker")
+
+    def _build_finished(self, snapshot):
+        title, body, failed = session.notification(snapshot)
+        if failed:
+            self.build_panel.failure.show_failure(snapshot)
+            self.set_status(f"{title}: {body.splitlines()[-1]}", error=True)
+        else:
+            self.set_status(f"{title}: {snapshot['image']}")
+        self.refresh_history()
+        if not self.isActiveWindow() and not self._shutting_down:
+            self.notifier(title, body, failed)
+            if failed:
+                QApplication.alert(self)
+
+    def refresh_history(self):
+        """Reload the build history."""
+        self.history.set_records(self.session.history())
+
+    # Notifications -------------------------------------------------------
+
+    def _create_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return None
+        tray = QSystemTrayIcon(QApplication.windowIcon(), self)
+        tray.setToolTip("dcdocker")
+        tray.messageClicked.connect(self.bring_to_front)
+        tray.activated.connect(lambda _reason: self.bring_to_front())
+        tray.show()
+        return tray
+
+    def _tray_notify(self, title, body, failed):
+        """Desktop notification through the tray icon (ADR-0002)."""
+        if self.tray is None or not QSystemTrayIcon.supportsMessages():
+            return False
+        icon = (QSystemTrayIcon.MessageIcon.Critical if failed
+                else QSystemTrayIcon.MessageIcon.Information)
+        # Failures stay until dismissed; other results time out.
+        self.tray.showMessage(title, body, icon, 0 if failed else 10000)
+        return True
+
+    def bring_to_front(self):
+        """Show the window, on the build log when a failure is displayed."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if self.build_panel.failure.isVisible():
+            self.tabs.setCurrentWidget(self.build_panel)
+
+    # Closing -------------------------------------------------------------
+
+    def confirm_quit(self):
+        """Ask whether to cancel the running build and quit (PRD F6)."""
+        box = QMessageBox(QMessageBox.Icon.Question, "Build running",
+                          "A build is still running. Cancel it and quit?", parent=self)
+        quit_button = box.addButton("Cancel build and quit",
+                                    QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)
+        self._confirm_box = box
+        try:
+            box.exec()
+        finally:
+            self._confirm_box = None
+        return box.clickedButton() is quit_button
+
+    def request_quit(self, confirm=True):
+        """Quit; with a running build, cancel it first (SIGTERM uses confirm=False)."""
+        if self.session.active and not self._force_close:
+            if self._shutting_down or (confirm and not self.confirm_quit()):
+                return
+            self._begin_shutdown()
+            return
+        self._force_close = True
+        self.close()
+
+    def _begin_shutdown(self):
+        self._shutting_down = True
+        if self._confirm_box is not None:  # A signal arrived during the dialog.
+            self._confirm_box.reject()
+        self.centralWidget().setEnabled(False)
+        self.set_status("Stopping the build before quitting…")
+        self.setWindowTitle("dcdocker — stopping build")
+        self.run_task(self.session.shutdown, self._shutdown_done,
+                      lambda _message: self._shutdown_done(False))
+
+    def _shutdown_done(self, stopped):
+        if not stopped:
+            QMessageBox.warning(
+                self, "Build still stopping",
+                "The build did not stop in time. Check `docker ps` for a leftover build.")
+        self._force_close = True
+        self.close()
+
+    def closeEvent(self, event):  # pylint: disable=invalid-name
+        """Confirm and stop a running build; save the form (PRD F6, F12)."""
+        if self.session.active and not self._force_close:
+            event.ignore()
+            self.request_quit()
+            return
+        self._closed = True
+        self.poll_timer.stop()
+        self.save_settings()
+        if self.tray is not None:
+            self.tray.hide()
         super().closeEvent(event)
