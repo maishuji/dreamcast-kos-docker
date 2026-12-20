@@ -129,12 +129,16 @@ def save_settings(state, path=None):
     """Save the form atomically; return False when the file cannot be written."""
     path = config_path() if path is None else Path(path)
     data = {"version": SETTINGS_VERSION, "form": asdict(state)}
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
                              encoding="utf-8")
         temporary.replace(path)
     except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False
     return True

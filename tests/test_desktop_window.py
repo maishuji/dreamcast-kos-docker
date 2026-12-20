@@ -106,6 +106,34 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.window.profile.count(), 2)
         self.assertIn("Found 2 profiles", self.window.status.text())
 
+    def test_results_are_delivered_on_the_ui_thread(self):
+        delivered = []
+        self.window.run_task(lambda: 42, lambda result: delivered.append(
+            (result, threading.current_thread())), lambda _message: None)
+        self.assertTrue(wait_until(lambda: delivered))
+        self.assertEqual(delivered[0], (42, threading.main_thread()))
+
+    def test_closing_during_discovery_drops_the_late_result(self):
+        # pylint: disable-next=import-outside-toplevel
+        from dcdocker.desktop.window import MainWindow
+        window = MainWindow(settings_path=self.settings)
+        release = threading.Event()
+        finished = threading.Event()
+
+        def slow():
+            release.wait(2)
+            finished.set()
+            return ["late"]
+
+        window.run_task(slow, lambda _result: self.fail("late result delivered"),
+                        lambda _message: self.fail("late error delivered"))
+        self.addCleanup(window.deleteLater)
+        window.close()
+        release.set()
+        self.assertTrue(finished.wait(2))
+        time.sleep(0.05)
+        QApplication.processEvents()
+
     def test_ref_choice_puts_the_ref_in_the_field(self):
         with patch.object(controller, "discover_refs",
                           return_value=[("v2.1.0 (tag)", "v2.1.0")]):
