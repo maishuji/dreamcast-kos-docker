@@ -13,6 +13,7 @@ from dcdocker import builds, docker, service, sources
 
 MAX_LOG_LINES = 2000
 MAX_LOG_LINE_LENGTH = 16 * 1024
+MAX_FINISHED_JOBS = 20
 TERMINAL_STATES = frozenset(("succeeded", "failed", "cancelled"))
 
 
@@ -31,6 +32,7 @@ class _Job:  # pylint: disable=too-many-instance-attributes
     command: tuple[str, ...]
     state: str = "created"
     logs: list[str] = field(default_factory=list)
+    log_start: int = 0
     error: str | None = None
     started_at: float | None = None
     finished_at: float | None = None
@@ -47,7 +49,9 @@ class _Job:  # pylint: disable=too-many-instance-attributes
         with self.lock:
             self.logs.append(value)
             if len(self.logs) > MAX_LOG_LINES:
-                del self.logs[:-MAX_LOG_LINES]
+                dropped = len(self.logs) - MAX_LOG_LINES
+                del self.logs[:dropped]
+                self.log_start += dropped
 
     def set_plan(self, image, command):
         """Replace a placeholder plan with the live build-context plan."""
@@ -74,15 +78,22 @@ class _Job:  # pylint: disable=too-many-instance-attributes
             if state in TERMINAL_STATES:
                 self.finished_at = time.time()
 
-    def snapshot(self):
-        """Return a JSON-safe copy of the current job state."""
+    def snapshot(self, since=None):
+        """Return a JSON-safe copy of the current job state.
+
+        Log lines have absolute numbers; ``since`` returns only lines from that
+        number on, and ``log_end`` is the number to request next.
+        """
         with self.lock:
+            first = self.log_start if since is None else max(since, self.log_start)
             return {
                 "job_id": self.job_id,
                 "state": self.state,
                 "image": self.image,
                 "command": list(self.command),
-                "logs": list(self.logs),
+                "logs": self.logs[first - self.log_start:],
+                "log_start": first,
+                "log_end": self.log_start + len(self.logs),
                 "error": self.error,
                 "started_at": self.started_at,
                 "finished_at": self.finished_at,
@@ -150,6 +161,7 @@ class JobManager:
                 plan["plan"]["image"],
                 tuple(plan["plan"]["command"]),
             )
+            self._prune_finished()
             self._jobs[job.job_id] = job
             self._active = job.job_id
             self._thread = threading.Thread(
@@ -160,13 +172,20 @@ class JobManager:
             self._thread.start()
         return job.snapshot()
 
-    def get(self, job_id):
+    def get(self, job_id, since=None):
         """Return a job snapshot or a stable not-found error."""
         with self._lock:
             job = self._jobs.get(job_id)
         if job is None:
             raise JobNotFound(f"Unknown job: {job_id}")
-        return job.snapshot()
+        return job.snapshot(since)
+
+    def _prune_finished(self):
+        """Keep only the newest finished jobs; callers hold ``self._lock``."""
+        finished = [job_id for job_id, job in self._jobs.items()
+                    if job.state in TERMINAL_STATES]
+        for job_id in finished[:max(0, len(finished) - MAX_FINISHED_JOBS)]:
+            del self._jobs[job_id]
 
     def cancel(self, job_id):
         """Request cancellation; the worker performs process cleanup."""
@@ -194,6 +213,8 @@ class JobManager:
 
     def _runner(self, job):
         def runner(command, description):
+            if job.cancel_event.is_set():
+                raise docker.BuildCancelled()
             return docker.execute_build_streaming(
                 command,
                 on_output=job.append_log,

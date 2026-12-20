@@ -64,6 +64,14 @@ class GuiServerTests(unittest.TestCase):
         self.assertEqual(response.status, 403)
         self.assertEqual(json.loads(body)["error"], "invalid GUI token")
 
+    def test_job_log_offset_must_be_non_negative_integer(self):
+        for query in ("since=-1", "since=abc"):
+            with self.subTest(query=query):
+                response, body = self.request(
+                    "GET", "/api/jobs/missing?" + query, {"X-DCDocker-Token": "test-token"})
+                self.assertEqual(response.status, 400)
+                self.assertIn("since", json.loads(body)["error"])
+
     def test_unknown_and_mutating_routes_are_not_available(self):
         for method, path in (("GET", "/missing"), ("POST", "/api/build")):
             with self.subTest(method=method):

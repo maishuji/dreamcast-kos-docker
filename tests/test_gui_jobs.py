@@ -125,6 +125,59 @@ class JobManagerTests(unittest.TestCase):
         self.assertEqual(result["logs"], ["job line"])
         self.assertIn("terminal line", terminal.getvalue())
 
+    def test_snapshot_returns_log_lines_since_offset(self):
+        job = jobs._Job("id", "image", ())  # pylint: disable=protected-access
+        for line in ("one", "two", "three"):
+            job.append_log(line)
+        snapshot = job.snapshot(since=1)
+        self.assertEqual(snapshot["logs"], ["two", "three"])
+        self.assertEqual((snapshot["log_start"], snapshot["log_end"]), (1, 3))
+        self.assertEqual(job.snapshot(since=3)["logs"], [])
+
+    def test_trimmed_log_keeps_absolute_line_numbers(self):
+        job = jobs._Job("id", "image", ())  # pylint: disable=protected-access
+        with patch.object(jobs, "MAX_LOG_LINES", 2):
+            for line in ("one", "two", "three"):
+                job.append_log(line)
+        snapshot = job.snapshot(since=0)
+        self.assertEqual(snapshot["logs"], ["two", "three"])
+        self.assertEqual((snapshot["log_start"], snapshot["log_end"]), (1, 3))
+
+    def test_old_finished_jobs_are_pruned(self):
+        with (patch.object(jobs, "MAX_FINISHED_JOBS", 2),
+              patch("dcdocker.gui.jobs.builds.build_toolchain")):
+            manager = jobs.JobManager()
+            job_ids = []
+            for _ in range(4):
+                job_ids.append(manager.start(PAYLOAD)["job_id"])
+                wait_for(manager, job_ids[-1], "succeeded")
+
+        for job_id in job_ids[:1]:
+            with self.assertRaises(jobs.JobNotFound):
+                manager.get(job_id)
+        for job_id in job_ids[1:]:
+            self.assertEqual(manager.get(job_id)["state"], "succeeded")
+
+    def test_cancel_before_docker_starts_skips_docker(self):
+        cloning = threading.Event()
+        release = threading.Event()
+
+        def build(_spec, _kos_path, *, runner, **_kwargs):
+            cloning.set()
+            release.wait(2)
+            runner(("docker", "build"), "Toolchain Docker build")
+
+        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=build),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming") as stream):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            self.assertTrue(cloning.wait(1))
+            manager.cancel(started["job_id"])
+            release.set()
+            wait_for(manager, started["job_id"], "cancelled")
+
+        stream.assert_not_called()
+
     def test_only_one_nonterminal_job_is_allowed(self):
         running = threading.Event()
         release = threading.Event()

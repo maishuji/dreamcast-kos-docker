@@ -100,10 +100,10 @@ class GuiApiTests(unittest.TestCase):
             self.assertEqual(data, started)
             start.assert_called_once_with({"build_type": "dc-chain"})
 
-            response, data = self.request("GET", "/api/jobs/job-1")
+            response, data = self.request("GET", "/api/jobs/job-1?since=5")
             self.assertEqual(response.status, 200)
             self.assertEqual(data, running)
-            get.assert_called_once_with("job-1")
+            get.assert_called_once_with("job-1", 5)
 
             response, data = self.request("POST", "/api/jobs/job-1/cancel", {})
             self.assertEqual(response.status, 200)
