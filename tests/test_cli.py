@@ -181,7 +181,6 @@ class ResourceTests(unittest.TestCase):
                 self.assertFalse(Path(context).exists())
 
 
-
 class LazyGuiImportTests(unittest.TestCase):
     """Non-GUI commands do not load the HTTP server modules."""
     def test_cli_import_does_not_load_gui_server(self):
@@ -191,6 +190,7 @@ class LazyGuiImportTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", code], capture_output=True,
                                 text=True, check=True)
         self.assertEqual(result.stdout.strip(), "False")
+
 
 if __name__ == "__main__":
     unittest.main()

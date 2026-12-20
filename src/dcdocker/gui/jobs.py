@@ -161,7 +161,6 @@ class JobManager:
                 plan["plan"]["image"],
                 tuple(plan["plan"]["command"]),
             )
-            self._prune_finished()
             self._jobs[job.job_id] = job
             self._active = job.job_id
             self._thread = threading.Thread(
@@ -261,3 +260,4 @@ class JobManager:
             with self._lock:
                 if self._active == job.job_id:
                     self._active = None
+                self._prune_finished()

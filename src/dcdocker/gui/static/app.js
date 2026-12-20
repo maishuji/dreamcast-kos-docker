@@ -133,7 +133,10 @@ async function pollJob() {
   try {
     const job = await api("/api/jobs/" + currentJobId + "?since=" + nextLogLine);
     pollFailures = 0;
-    if (job.logs.length) {
+    if (job.log_start > nextLogLine) {
+      logLines.push("... " + (job.log_start - nextLogLine) + " lines skipped ...");
+    }
+    if (job.logs.length || job.log_start > nextLogLine) {
       logLines = logLines.concat(job.logs).slice(-MAX_LOG_LINES);
       jobLog.textContent = logLines.join("\n");
     }
@@ -157,6 +160,8 @@ async function pollJob() {
     pollFailures += 1;
     if (pollFailures > MAX_POLL_FAILURES) {
       setStatus(error.message + " Check that dcdocker gui is still running.", true);
+      startButton.disabled = false;
+      cancelButton.hidden = true;
       return;
     }
     setStatus("Lost contact with the GUI server; retrying...", true);
