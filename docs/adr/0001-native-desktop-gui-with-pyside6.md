@@ -1,6 +1,6 @@
 # ADR-0001: Native desktop GUI with PySide6 (Qt 6)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Context document:** [Desktop application PRD](../prd/desktop-app.md)
 
@@ -42,7 +42,7 @@ The reference desktop is KDE Plasma 5.27 on X11 (Debian 12, system Python
 | E. Tkinter | Standard library, small. | Not installed on the reference system (`python3-tk`). Dated look and weak dark-mode and HiDPI support. |
 | F. Tauri, Electron or another language | Polished results. | A second language or runtime and a separate packaging chain for about 500 lines of UI. |
 
-## Decision (proposed)
+## Decision
 
 Use **option A**: a PySide6 Widgets application that runs `dcdocker.service`
 and `JobManager` in-process.

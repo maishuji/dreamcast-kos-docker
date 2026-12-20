@@ -1,6 +1,6 @@
 # ADR-0004: Build logs, failure summaries and history
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Context document:** [Desktop application PRD](../prd/desktop-app.md)
 
@@ -22,7 +22,7 @@ Docker BuildKit's plain output has a stable shape:
 Compilers and Make print `error:` and `make: *** ... Error N`; Git prints
 `fatal:`.
 
-## Decision (proposed)
+## Decision
 
 Add these to the UI-neutral job layer (`dcdocker.jobs`, see ADR-0003), so every
 front end gets them.
