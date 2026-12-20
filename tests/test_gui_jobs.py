@@ -2,6 +2,7 @@
 
 # pylint: disable=missing-function-docstring,duplicate-code
 
+import io
 import threading
 import time
 import unittest
@@ -79,6 +80,50 @@ class JobManagerTests(unittest.TestCase):
         self.assertTrue(cancelled["cancel_requested"])
         self.assertTrue(result["cancel_requested"])
         self.assertEqual(result["logs"], ["starting"])
+
+    def test_shutdown_cancels_active_job_and_waits_for_cleanup(self):
+        running = threading.Event()
+        cleaned = threading.Event()
+
+        def stream(_command, cancel_event, **_kwargs):
+            running.set()
+            cancel_event.wait(2)
+            cleaned.set()
+            raise docker.BuildCancelled()
+
+        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            self.assertTrue(running.wait(1))
+            self.assertTrue(manager.shutdown(timeout=3))
+
+        self.assertTrue(cleaned.is_set())
+        self.assertEqual(manager.get(started["job_id"])["state"], "cancelled")
+
+    def test_shutdown_without_jobs_returns_immediately(self):
+        self.assertTrue(jobs.JobManager().shutdown(timeout=0))
+
+    def test_output_from_other_threads_stays_out_of_job_log(self):
+        running = threading.Event()
+        release = threading.Event()
+
+        def build(_spec, _kos_path, **_kwargs):
+            print("job line")
+            running.set()
+            release.wait(2)
+
+        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=build),
+              patch("sys.stdout", new_callable=io.StringIO) as terminal):
+            manager = jobs.JobManager()
+            started = manager.start(PAYLOAD)
+            self.assertTrue(running.wait(1))
+            print("terminal line")
+            release.set()
+            result = wait_for(manager, started["job_id"], "succeeded")
+
+        self.assertEqual(result["logs"], ["job line"])
+        self.assertIn("terminal line", terminal.getvalue())
 
     def test_only_one_nonterminal_job_is_allowed(self):
         running = threading.Event()

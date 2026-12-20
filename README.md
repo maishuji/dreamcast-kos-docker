@@ -108,7 +108,8 @@ address and port.
 It supports toolchain and full-image builds, source discovery, plan previews,
 live build logs, and cancellation. Discovery and preview do not start Docker;
 Build starts one local job at a time. Closing the browser does not cancel a
-running job. Keep the CLI for scripts and other unattended automation.
+running job, but stopping the GUI (Ctrl+C, or closing its terminal) cancels it
+and waits for Docker to stop. Keep the CLI for scripts and other unattended automation.
 
 ### List Profiles and Snapshots
 

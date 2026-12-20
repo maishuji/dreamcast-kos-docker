@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 import json
 import secrets
+import signal
+import socket
 from urllib.parse import unquote, urlsplit
 import webbrowser
 
@@ -87,7 +89,8 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
 
     def _authorized(self):
         return secrets.compare_digest(
-            self.headers.get("X-DCDocker-Token", ""), self.server.token
+            self.headers.get("X-DCDocker-Token", "").encode("utf-8", "surrogateescape"),
+            self.server.token.encode("utf-8"),
         )
 
     def _read_json(self):
@@ -157,6 +160,8 @@ class GuiServer(ThreadingHTTPServer):
 
     def __init__(self, host, port, token=None):
         validate_host(host)
+        if ":" in host:
+            self.address_family = socket.AF_INET6
         super().__init__((host, port), GuiRequestHandler)
         self.token = token or secrets.token_urlsafe(32)
         self.job_manager = jobs.JobManager()
@@ -164,7 +169,10 @@ class GuiServer(ThreadingHTTPServer):
     @property
     def url(self):
         """Return the browser URL containing the token for the initial page."""
-        return f"http://{self.server_address[0]}:{self.server_address[1]}/?token={self.token}"
+        host = self.server_address[0]
+        if ":" in host:
+            host = f"[{host}]"
+        return f"http://{host}:{self.server_address[1]}/?token={self.token}"
 
 
 def create_server(host="127.0.0.1", port=0, token=None):
@@ -175,12 +183,36 @@ def create_server(host="127.0.0.1", port=0, token=None):
 def serve(host="127.0.0.1", port=0, *, open_browser=True):
     """Run the local GUI until interrupted."""
     server = create_server(host, port)
+    previous = _interrupt_on_termination()
     try:
         print(f"dcdocker GUI: {server.url}")
         if open_browser:
             webbrowser.open(server.url)
         server.serve_forever()
     except KeyboardInterrupt:
-        print("GUI stopped.")
+        print("GUI stopping...")
     finally:
         server.server_close()
+        if not server.job_manager.shutdown():
+            print("The active build did not stop in time; check `docker ps`.")
+        _restore_signals(previous)
+    print("GUI stopped.")
+
+
+def _raise_interrupt(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def _interrupt_on_termination():
+    """Treat SIGTERM/SIGHUP (closed terminal) like Ctrl+C so builds are cancelled."""
+    previous = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            previous[number] = signal.signal(number, _raise_interrupt)
+    return previous
+
+
+def _restore_signals(previous):
+    for number, handler in previous.items():
+        signal.signal(number, handler)

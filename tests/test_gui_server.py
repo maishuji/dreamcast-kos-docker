@@ -59,6 +59,11 @@ class GuiServerTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(json.loads(body)["status"], "ok")
 
+    def test_non_ascii_token_is_rejected_without_error(self):
+        response, body = self.request("GET", "/api/health", {"X-DCDocker-Token": "\u00e9"})
+        self.assertEqual(response.status, 403)
+        self.assertEqual(json.loads(body)["error"], "invalid GUI token")
+
     def test_unknown_and_mutating_routes_are_not_available(self):
         for method, path in (("GET", "/missing"), ("POST", "/api/build")):
             with self.subTest(method=method):
@@ -68,6 +73,17 @@ class GuiServerTests(unittest.TestCase):
     def test_server_rejects_non_loopback_host(self):
         with self.assertRaises(ValueError):
             server.create_server(host="0.0.0.0")
+
+
+class GuiServerIpv6Tests(unittest.TestCase):
+    """The advertised ::1 loopback host binds and prints a valid URL."""
+    def test_ipv6_loopback_url_is_bracketed(self):
+        try:
+            gui = server.create_server(host="::1", token="test-token")
+        except OSError as error:
+            self.skipTest(f"IPv6 loopback unavailable: {error}")
+        self.addCleanup(gui.server_close)
+        self.assertTrue(gui.url.startswith("http://[::1]:"))
 
 
 if __name__ == "__main__":

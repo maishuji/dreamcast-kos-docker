@@ -140,6 +140,7 @@ async function pollJob() {
       return;
     }
     cancelButton.hidden = false;
+    cancelButton.disabled = job.state === "cancelling";
     setStatus(job.state === "cancelling" ? "Cancelling build..." : "Build running...");
     window.setTimeout(pollJob, 500);
   } catch (error) {
