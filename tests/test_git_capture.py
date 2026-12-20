@@ -2,6 +2,7 @@
 
 # pylint: disable=missing-function-docstring
 
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -24,13 +25,15 @@ exec sleep 30
 def git(path, *arguments):
     return subprocess.run(
         ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-         "-c", "core.hooksPath=/dev/null", "-C", str(path), *arguments],
+         "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+         "-C", str(path), *arguments],
         check=True, capture_output=True, text=True, timeout=20,
     )
 
 
 def wait_for(manager, job_id, state, timeout=10):
     deadline = time.time() + timeout
+    snapshot = None
     while time.time() < deadline:
         snapshot = manager.get(job_id)
         if snapshot["state"] == state:
@@ -47,6 +50,7 @@ def process_alive(pid):
     return True
 
 
+@patch("sys.stdout", new=io.StringIO())
 class CheckoutRunnerTests(unittest.TestCase):
     """sources.toolchain_checkout delegates Git to the given runner."""
     def test_default_runner_inherits_the_terminal(self):

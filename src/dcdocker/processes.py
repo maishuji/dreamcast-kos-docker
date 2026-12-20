@@ -7,6 +7,9 @@ import threading
 import time
 
 
+READER_GRACE_SECONDS = 5
+
+
 class BuildCancelled(Exception):
     """The caller requested cancellation of a running build step."""
 
@@ -31,6 +34,24 @@ def terminate(process):
             except ProcessLookupError:
                 return
         process.wait(timeout=5)
+
+
+def _watch(process, reader, cancel_event, deadline):
+    """Wait for the process and its output; return why it must stop, if it must.
+
+    Watch the process, not only the pipe: a child may close its output and
+    keep running, and must still honour cancellation and timeouts.
+    """
+    while process.poll() is None or reader.is_alive():
+        if cancel_event is not None and cancel_event.is_set():
+            return "cancelled"
+        if deadline is not None and time.monotonic() > deadline:
+            return "timeout"
+        if reader.is_alive():
+            reader.join(0.05)
+        else:
+            time.sleep(0.05)
+    return None
 
 
 def stream(command, on_output=None, cancel_event=None, timeout=None):
@@ -61,31 +82,28 @@ def stream(command, on_output=None, cancel_event=None, timeout=None):
             for line in process.stdout:
                 if on_output is not None:
                     on_output(line.rstrip("\r\n"))
-        except OSError as error:
+        except (OSError, ValueError) as error:
             reader_error.append(error)
 
     reader = threading.Thread(target=read_output, daemon=True)
     reader.start()
     deadline = None if timeout is None else time.monotonic() + timeout
-    stopped = None
     try:
-        while reader.is_alive():
-            if cancel_event is not None and cancel_event.is_set():
-                stopped = "cancelled"
-            elif deadline is not None and time.monotonic() > deadline:
-                stopped = "timeout"
-            if stopped:
-                terminate(process)
-                break
-            reader.join(0.05)
-        reader.join()
+        stopped = _watch(process, reader, cancel_event, deadline)
+        if stopped:
+            terminate(process)
         return_code = process.wait()
     except KeyboardInterrupt:
         terminate(process)
-        reader.join()
         raise
     finally:
-        process.stdout.close()
+        # A grandchild outside the process group may keep the pipe open; do
+        # not wait for it forever. Closing while the reader still blocks on
+        # the pipe would deadlock on the buffer lock, so leave it to the
+        # daemon reader in that case.
+        reader.join(READER_GRACE_SECONDS)
+        if not reader.is_alive():
+            process.stdout.close()
 
     if stopped == "cancelled" or (cancel_event is not None and cancel_event.is_set()):
         raise BuildCancelled()

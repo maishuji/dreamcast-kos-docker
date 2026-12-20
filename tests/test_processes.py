@@ -47,6 +47,22 @@ class StreamTests(unittest.TestCase):
                              cancel_event=cancel)
         self.assertLess(time.monotonic() - started, 10)
 
+    def test_timeout_applies_after_the_child_closes_its_output(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            processes.stream(python("import os, time; os.close(1); os.close(2); time.sleep(30)"),
+                             timeout=0.3)
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_cancel_applies_after_the_child_closes_its_output(self):
+        cancel = threading.Event()
+        timer = threading.Timer(0.3, cancel.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with self.assertRaises(processes.BuildCancelled):
+            processes.stream(python("import os, time; os.close(1); os.close(2); time.sleep(30)"),
+                             cancel_event=cancel)
+
     def test_timeout_raises_timeout_expired(self):
         started = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
