@@ -37,9 +37,16 @@ active build and waits up to 15 seconds for cleanup. Git clones in
    `$XDG_STATE_HOME/dcdocker/desktop.log`, rotated at 1 MB with 3 files kept.
    Unhandled exceptions are logged and shown in an error dialog instead of
    being lost.
-6. **Notification on completion.** When a build ends and the window is not
-   active, show a tray notification (`QSystemTrayIcon.showMessage`) and
-   highlight the taskbar entry (`QApplication.alert`).
+6. **Notifications.** When a build succeeds, fails or is cancelled while the
+   window is inactive, send a desktop notification through the freedesktop
+   notification service (`org.freedesktop.Notifications` over QtDBus, which
+   Plasma and GNOME both provide). The notification has the result, the image
+   and, on failure, the first error line, plus an *Open log* action. If the
+   service is missing, fall back to `QSystemTrayIcon.showMessage`. A failure
+   also calls `QApplication.alert` to highlight the taskbar entry. The content
+   comes from ADR-0004. Checked on the reference machine: PySide6-Essentials
+   includes QtDBus, and Plasma 5.27's notification server reports the
+   `actions`, `persistence` and `body-hyperlinks` capabilities.
 
 ## Consequences
 
