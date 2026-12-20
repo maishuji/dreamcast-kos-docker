@@ -1,6 +1,6 @@
 # ADR-0002: Desktop launch and build lifecycle
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Context document:** [Desktop application PRD](../prd/desktop-app.md)
 
@@ -13,7 +13,7 @@ active build and waits up to 15 seconds for cleanup. Git clones in
 `sources.toolchain_checkout` and `sources.checkout_ref` use
 `subprocess.run` without capturing output and without a cancel hook.
 
-## Decision (proposed)
+## Decision
 
 1. **No terminal.** The desktop entry runs `dcdocker-desktop` with
    `Terminal=false`, `StartupWMClass=dcdocker` and `Icon=dcdocker`. The app

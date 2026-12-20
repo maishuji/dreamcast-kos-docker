@@ -1,6 +1,6 @@
 # PRD: dcdocker desktop application
 
-- **Status:** Draft, for review
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Decisions:** [ADR-0001](../adr/0001-native-desktop-gui-with-pyside6.md),
   [ADR-0002](../adr/0002-desktop-launch-and-build-lifecycle.md),

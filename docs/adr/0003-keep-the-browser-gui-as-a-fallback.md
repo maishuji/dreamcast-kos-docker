@@ -1,6 +1,6 @@
 # ADR-0003: Keep the browser GUI as a frozen fallback
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Context document:** [Desktop application PRD](../prd/desktop-app.md)
 
@@ -19,7 +19,7 @@ backup while development focuses on the desktop app.
 2. **Keep it as a frozen fallback.**
 3. Keep developing both.
 
-## Decision (proposed)
+## Decision
 
 Option 2.
 
