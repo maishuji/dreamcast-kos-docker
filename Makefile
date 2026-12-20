@@ -14,6 +14,9 @@ APPDIR = $(LIBDIR)/dcdocker
 # user, so give an executable path rather than a version request: uv would
 # otherwise accept any Python 3 on PATH, including pyenv or conda under $HOME.
 INSTALL_PYTHON ?= /usr/bin/python3
+# The bundle includes the desktop app (PySide6, about 245 MB). Set
+# INSTALL_EXTRAS= for a CLI-only install without the desktop launcher.
+INSTALL_EXTRAS ?= --extra desktop
 
 STAGE_DIR = build/install
 STAGE_VENV = $(STAGE_DIR)/dcdocker
@@ -25,7 +28,7 @@ PACKAGE_SOURCES := Makefile pyproject.toml uv.lock \
 	install-bundle install uninstall clean-install-bundle
 
 gui:
-	$(UV) run --locked --no-dev dcdocker gui
+	$(UV) run --locked --no-dev dcdocker gui --web
 
 # Run the native desktop app from the checkout (needs the desktop extra).
 desktop:
@@ -60,8 +63,12 @@ $(STAGE_STAMP): $(PACKAGE_SOURCES)
 		--python $(INSTALL_PYTHON) $(STAGE_VENV)
 	UV_PROJECT_ENVIRONMENT=$(abspath $(STAGE_VENV)) $(UV) sync --quiet --locked \
 		--no-dev --no-editable --compile-bytecode --no-managed-python \
-		--python $(INSTALL_PYTHON)
+		--python $(INSTALL_PYTHON) $(INSTALL_EXTRAS)
 	$(STAGE_VENV)/bin/dcdocker --help > /dev/null
+	@if [ -x $(STAGE_VENV)/bin/dcdocker-desktop ] && [ -n "$(INSTALL_EXTRAS)" ]; then \
+		QT_QPA_PLATFORM=offscreen $(STAGE_VENV)/bin/dcdocker-desktop --check; \
+	fi
+	echo "$(INSTALL_EXTRAS)" > $(STAGE_DIR)/.extras
 	touch $@
 
 # Never rebuild here: under sudo that would run uv as root and leave a
@@ -77,19 +84,30 @@ install:
 	cp -R $(STAGE_VENV) $(DESTDIR)$(APPDIR)
 	chmod -R u+rwX,go+rX,go-w $(DESTDIR)$(APPDIR)
 	ln -sfn $(APPDIR)/bin/dcdocker $(DESTDIR)$(BINDIR)/dcdocker
-	install -d $(DESTDIR)$(DATADIR)/applications
-	sed 's|@BINDIR@|$(BINDIR)|g' packaging/linux/dcdocker.desktop.in \
-		> $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
-	chmod 644 $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
-	install -Dm644 src/dcdocker/desktop/dcdocker.svg \
-		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg
+	@# The desktop launcher is installed only when the bundle has the desktop app.
+	@if [ -n "$$(cat $(STAGE_DIR)/.extras 2>/dev/null)" ] \
+			&& [ -x $(STAGE_VENV)/bin/dcdocker-desktop ]; then \
+		set -e; \
+		ln -sfn $(APPDIR)/bin/dcdocker-desktop $(DESTDIR)$(BINDIR)/dcdocker-desktop; \
+		install -d $(DESTDIR)$(DATADIR)/applications; \
+		sed 's|@BINDIR@|$(BINDIR)|g' packaging/linux/dcdocker.desktop.in \
+			> $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop; \
+		chmod 644 $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop; \
+		install -Dm644 src/dcdocker/desktop/dcdocker.svg \
+			$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg; \
+		echo "Installed the dcdocker desktop app and its launcher."; \
+	else \
+		rm -f $(DESTDIR)$(BINDIR)/dcdocker-desktop \
+			$(DESTDIR)$(DATADIR)/applications/dcdocker.desktop; \
+		echo "Installed the dcdocker CLI only (bundle built without the desktop extra)."; \
+	fi
 	@if [ -z "$(DESTDIR)" ]; then \
 		update-desktop-database -q $(DATADIR)/applications 2>/dev/null || true; \
 		gtk-update-icon-cache -q -t $(DATADIR)/icons/hicolor 2>/dev/null || true; \
 	fi
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/dcdocker
+	rm -f $(DESTDIR)$(BINDIR)/dcdocker $(DESTDIR)$(BINDIR)/dcdocker-desktop
 	rm -rf $(DESTDIR)$(APPDIR)
 	rm -f $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
 	rm -f $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg

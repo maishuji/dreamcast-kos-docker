@@ -1,9 +1,11 @@
 """Installed and legacy Click commands backed by the shared build implementation."""
 
 from dataclasses import replace
+import importlib.util
 from pathlib import Path
 
 import click
+from click.core import ParameterSource
 from click.shell_completion import CompletionItem
 
 from dcdocker import builds, defaults, docker, sources, validation
@@ -319,8 +321,24 @@ def main():
 @click.option("--port", default=0, type=click.IntRange(0, 65535), show_default=False,
               help="TCP port; 0 chooses an available local port.")
 @click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
-def gui(host, port, no_browser):
-    """Open the local browser interface for dcdocker."""
+@click.option("--web", is_flag=True,
+              help="Use the browser GUI even when the desktop app is installed.")
+@click.pass_context
+def gui(ctx, host, port, no_browser, web):
+    """Open the dcdocker GUI: the desktop app if installed, else the browser GUI.
+
+    The browser GUI is kept as a fallback (ADR-0003); --host, --port and
+    --no-browser select it.
+    """
+    web_options = any(ctx.get_parameter_source(name) is not ParameterSource.DEFAULT
+                      for name in ("host", "port", "no_browser"))
+    if not web and not web_options:
+        if importlib.util.find_spec("PySide6") is not None:
+            # pylint: disable-next=import-outside-toplevel
+            from dcdocker.desktop import app as desktop_app
+            ctx.exit(desktop_app.main(["dcdocker-desktop"]))
+        click.echo("The desktop app is not installed (desktop extra); "
+                   "starting the browser GUI.", err=True)
     try:
         # Imported here so other commands do not load the HTTP server.
         from dcdocker.gui import server as gui_server  # pylint: disable=import-outside-toplevel

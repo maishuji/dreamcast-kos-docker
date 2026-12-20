@@ -63,6 +63,13 @@ class WindowTests(unittest.TestCase):
         self.window = MainWindow(settings_path=self.settings)
         self.addCleanup(self.window.deleteLater)
 
+    def test_runtime_check_passes_offscreen(self):
+        with patch("sys.stdout") as stdout:
+            self.assertEqual(app.main(["dcdocker-desktop", "--check"]), 0)
+        written = "".join(call.args[0] for call in stdout.write.call_args_list)
+        self.assertIn("loads", written)
+        self.assertIsInstance(app.missing_platform_libraries(), list)
+
     def test_application_identity_and_icon(self):
         self.assertEqual(self.application.desktopFileName(), "dcdocker")
         self.assertFalse(self.application.windowIcon().isNull())

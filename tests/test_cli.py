@@ -192,5 +192,41 @@ class LazyGuiImportTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "False")
 
 
+class GuiRoutingTests(unittest.TestCase):
+    """dcdocker gui prefers the desktop app and keeps the browser GUI (ADR-0003)."""
+    def invoke(self, *arguments, desktop_installed=True):
+        """Run `dcdocker gui` with the desktop app present or missing."""
+        spec = object() if desktop_installed else None
+        with (patch("dcdocker.cli.importlib.util.find_spec", return_value=spec),
+              patch("dcdocker.desktop.app.main", return_value=0) as desktop,
+              patch("dcdocker.gui.server.serve") as serve):
+            result = CliRunner().invoke(cli.main, ["gui", *arguments])
+        return result, desktop, serve
+
+    def test_desktop_app_is_preferred(self):
+        """Without options, the desktop app starts."""
+        result, desktop, serve = self.invoke()
+        self.assertEqual(result.exit_code, 0, result.output)
+        desktop.assert_called_once()
+        serve.assert_not_called()
+
+    def test_web_flag_and_web_options_select_the_browser_gui(self):
+        """--web and browser-only options start the browser GUI."""
+        for arguments in (("--web",), ("--no-browser",), ("--port", "8080")):
+            with self.subTest(arguments=arguments):
+                result, desktop, serve = self.invoke(*arguments)
+                self.assertEqual(result.exit_code, 0, result.output)
+                desktop.assert_not_called()
+                serve.assert_called_once()
+
+    def test_missing_desktop_app_falls_back_with_a_hint(self):
+        """Without PySide6 the browser GUI starts with a hint."""
+        result, desktop, serve = self.invoke(desktop_installed=False)
+        self.assertEqual(result.exit_code, 0, result.output)
+        desktop.assert_not_called()
+        serve.assert_called_once()
+        self.assertIn("desktop app is not installed", result.output)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -92,8 +92,7 @@ For contributor setup, tests, linting, package checks, and CI, see the
 
 ### Install System-Wide (Linux)
 
-Install the `dcdocker` command and a desktop launcher for the GUI for all
-users:
+Install the `dcdocker` command and the desktop app for all users:
 
 ```sh
 make install-bundle
@@ -102,14 +101,19 @@ sudo make install
 
 `make install-bundle` runs as your user and uses uv to build a self-contained
 environment in `build/install/` from the locked dependencies, so root does not
-need uv. `sudo make install` copies it to `/usr/local/lib/dcdocker` and adds:
+need uv. It also checks that Qt loads. `sudo make install` copies the
+environment to `/usr/local/lib/dcdocker` and adds:
 
-- `/usr/local/bin/dcdocker`: the CLI; `dcdocker gui` starts the GUI.
-- `/usr/local/share/applications/dcdocker.desktop`: a menu entry that runs
-  `dcdocker gui` in a terminal. Close the terminal or press Ctrl+C to stop the
-  GUI server.
-- `/usr/local/share/icons/hicolor/scalable/apps/dcdocker.svg`: the launcher
-  icon.
+- `/usr/local/bin/dcdocker`: the CLI.
+- `/usr/local/bin/dcdocker-desktop`: the desktop app.
+- `/usr/local/share/applications/dcdocker.desktop`: a menu entry that starts
+  the desktop app without a terminal.
+- `/usr/local/share/icons/hicolor/scalable/apps/dcdocker.svg`: the app icon.
+
+The desktop app adds about 250 MB (Qt 6). For the CLI and the browser GUI only
+(about 5 MB, no menu entry), build the bundle with
+`make install-bundle INSTALL_EXTRAS=`. Run `make clean-install-bundle` first
+when you switch between the two.
 
 The environment uses `/usr/bin/python3`, which must be Python 3.11 or newer.
 Interpreters under a home directory (uv-managed, pyenv, conda) are avoided
@@ -120,34 +124,73 @@ missing or older than the sources. Set
 `PREFIX=$HOME/.local` to install for your user only, without `sudo`. For
 packaging, use `DESTDIR` to stage the files.
 
+If Qt cannot load (for example, a missing system library), run
+`dcdocker-desktop --check` to see which library is missing.
+
 After you pull changes, run both commands again. Remove the installation with
 `sudo make uninstall`, using the same `PREFIX`.
 
-### Use the Local GUI
+### Use the Desktop App
 
-Start the local browser interface from the repository environment:
+Start the desktop app from the repository environment:
 
 ```sh
-make gui
+make desktop
 ```
 
-This runs `uv run --locked --no-dev dcdocker gui`. After a
-[system-wide installation](#install-system-wide-linux), run `dcdocker gui` or
-choose **dcdocker** in the application menu.
+After a [system-wide installation](#install-system-wide-linux), choose
+**dcdocker** in the application menu, or run `dcdocker-desktop` or
+`dcdocker gui`. Starting it again raises the open window instead of opening a
+second one.
 
-The GUI binds to loopback, opens a browser window, and uses the same Docker
-daemon and build configuration as the CLI. Use `--no-browser` to print the
-local URL instead, or `--host 127.0.0.1 --port 8080` to choose the listening
-address and port.
+![Desktop app showing a build plan](docs/images/desktop-plan.png)
 
-It supports toolchain and full-image builds, source discovery, plan previews,
-live build logs, and cancellation. Discovery and preview do not start Docker;
-Build starts one local job at a time. Closing the browser does not cancel a
-running job, but stopping the GUI (Ctrl+C, or closing its terminal) cancels it
-and waits for Docker to stop. Git output from a fresh KallistiOS checkout
-appears in the build log, and a cancel stops the clone. The GUI keeps the 20
-most recent finished jobs and the last 2000 log lines of each job. Keep the CLI
-for scripts and other unattended automation.
+The app uses the same Docker daemon and build configuration as the CLI. It
+supports toolchain and full-image builds, source discovery, plan previews, live
+build logs, and cancellation. Discovery and preview do not start Docker; Build
+starts one local job at a time. Closing the window during a build asks whether
+to cancel it, and quitting waits for Docker to stop.
+
+When a build finishes, fails, or is cancelled, the app shows a desktop
+notification. A failed build opens a failure panel with the first error, the
+failing build step, the exit code, and buttons to open the full log, copy the
+error, or show the log folder.
+
+![Desktop app showing a failed toolchain build](docs/images/desktop-build-failure.png)
+
+Every build writes a full log, and the **History** tab lists past builds.
+Files live under `$XDG_STATE_HOME/dcdocker/` (default
+`~/.local/state/dcdocker/`):
+
+- `builds/*.log`: one full log per build. The 50 most recent logs are kept, up
+  to 200 MB in total.
+- `builds/history.jsonl`: one record per finished build.
+- `desktop.log`: app diagnostics, useful when reporting a bug.
+
+Form values are saved in `$XDG_CONFIG_HOME/dcdocker/desktop.json` (default
+`~/.config/dcdocker/desktop.json`). Keep the CLI for scripts and other
+unattended automation.
+
+### Use the Browser GUI
+
+The browser GUI is a fallback for systems without the desktop app. Start it
+with:
+
+```sh
+make gui            # from the repository
+dcdocker gui --web  # after installation
+```
+
+`dcdocker gui` starts the browser GUI automatically when the desktop app is
+not installed. The browser GUI binds to loopback and opens a browser window.
+Use `--no-browser` to print the local URL instead, or
+`--host 127.0.0.1 --port 8080` to choose the listening address and port; any
+of these options also selects the browser GUI.
+
+It offers the same builds, discovery, previews, logs, and cancellation as the
+desktop app, and writes the same build logs and history. Closing the browser
+does not cancel a running job, but stopping the server (Ctrl+C) cancels it and
+waits for Docker to stop. It shows the 20 most recent finished jobs.
 
 ### List Profiles and Snapshots
 

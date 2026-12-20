@@ -3,9 +3,12 @@
 from importlib import resources
 import logging
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 APP_ID = "dcdocker"
 MISSING_EXTRA = (
@@ -163,8 +166,54 @@ def install_exception_hook(window):
     return hook
 
 
+def missing_platform_libraries():
+    """Return system libraries the Qt X11 plugin cannot find (empty if fine).
+
+    The PySide6 wheel bundles Qt but relies on a few system libraries such as
+    ``libxcb-cursor0``; without them the window fails to open on X11.
+    """
+    # pylint: disable=import-outside-toplevel
+    from PySide6.QtCore import QLibraryInfo
+
+    plugin = (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))
+              / "platforms" / "libqxcb.so")
+    ldd = shutil.which("ldd")
+    if not plugin.is_file() or ldd is None:
+        return []
+    try:
+        output = subprocess.run([ldd, str(plugin)], capture_output=True, text=True,
+                                timeout=30, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return sorted({line.split()[0] for line in output.splitlines() if "not found" in line})
+
+
+def check_runtime():
+    """``dcdocker-desktop --check``: verify Qt loads; warn about missing libraries."""
+    try:
+        # pylint: disable=import-outside-toplevel
+        from PySide6.QtCore import qVersion
+        from PySide6.QtWidgets import QApplication
+    except ImportError as error:
+        print(f"error: PySide6 cannot be imported: {error}", file=sys.stderr)
+        return 1
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    application = QApplication.instance() or QApplication(["dcdocker-desktop", "--check"])
+    print(f"Qt {qVersion()} loads ({application.platformName()} platform).")
+    missing = missing_platform_libraries()
+    if missing:
+        print("warning: the Qt X11 plugin cannot find: " + ", ".join(missing),
+              file=sys.stderr)
+        print("warning: install them (Debian/Ubuntu: libxcb-cursor0 and the other "
+              "libxcb-* packages) or the window will not open on X11.", file=sys.stderr)
+    return 0
+
+
 def main(argv=None):
     """Start the desktop app; return its exit code."""
+    arguments = sys.argv if argv is None else argv
+    if "--check" in arguments[1:]:
+        return check_runtime()
     try:
         # pylint: disable-next=import-outside-toplevel,unused-import
         import PySide6.QtWidgets  # noqa: F401
