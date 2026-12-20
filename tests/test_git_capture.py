@@ -1,6 +1,6 @@
 """Git output capture and cancellation for GUI build jobs (desktop plan, M1)."""
 
-# pylint: disable=missing-function-docstring
+# pylint: disable=missing-function-docstring,duplicate-code
 
 import io
 import os
@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from dcdocker import defaults, processes, sources
-from dcdocker.gui import jobs
+from dcdocker import jobs
 
 
 FAKE_GIT = """#!/bin/sh
@@ -29,6 +29,20 @@ def git(path, *arguments):
          "-C", str(path), *arguments],
         check=True, capture_output=True, text=True, timeout=20,
     )
+
+
+_STATE = TemporaryDirectory(prefix="dcdocker-test-state-")  # pylint: disable=consider-using-with
+_STATE_PATCH = patch.dict(os.environ, {"XDG_STATE_HOME": _STATE.name})
+
+
+def setUpModule():  # pylint: disable=invalid-name
+    """Keep build logs and history out of the real user state directory."""
+    _STATE_PATCH.start()
+
+
+def tearDownModule():  # pylint: disable=invalid-name
+    _STATE_PATCH.stop()
+    _STATE.cleanup()
 
 
 def wait_for(manager, job_id, state, timeout=10):
@@ -98,7 +112,7 @@ class JobGitCaptureTests(unittest.TestCase):
                            "DCDOCKER_FAKE_GIT_PID": str(pid_file), "TMPDIR": str(temp_root)}
             with (patch.dict(os.environ, environment),
                   patch("tempfile.tempdir", None),
-                  patch("dcdocker.gui.jobs.docker.execute_build_streaming") as docker_build):
+                  patch("dcdocker.jobs.docker.execute_build_streaming") as docker_build):
                 manager = jobs.JobManager()
                 started = manager.start({"build_type": "dc-chain", "namespace": "test",
                                          "profile": "16.2.0", "gdb": False})
@@ -106,7 +120,7 @@ class JobGitCaptureTests(unittest.TestCase):
                 while not pid_file.exists() and time.time() < deadline:
                     time.sleep(0.02)
                 self.assertTrue(pid_file.exists(), manager.get(started["job_id"]))
-                git_pid = int(pid_file.read_text())
+                git_pid = int(pid_file.read_text(encoding="utf-8"))
                 manager.cancel(started["job_id"])
                 result = wait_for(manager, started["job_id"], "cancelled")
                 self.assertTrue(manager.shutdown(timeout=10))

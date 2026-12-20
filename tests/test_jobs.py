@@ -3,13 +3,15 @@
 # pylint: disable=missing-function-docstring,duplicate-code
 
 import io
+import os
+from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from dcdocker import docker
-from dcdocker.gui import jobs
+from dcdocker import jobs
 
 
 PAYLOAD = {
@@ -18,6 +20,20 @@ PAYLOAD = {
     "profile": "16.2.0",
     "gdb": False,
 }
+
+
+_STATE = TemporaryDirectory(prefix="dcdocker-test-state-")  # pylint: disable=consider-using-with
+_STATE_PATCH = patch.dict(os.environ, {"XDG_STATE_HOME": _STATE.name})
+
+
+def setUpModule():  # pylint: disable=invalid-name
+    """Keep build logs and history out of the real user state directory."""
+    _STATE_PATCH.start()
+
+
+def tearDownModule():  # pylint: disable=invalid-name
+    _STATE_PATCH.stop()
+    _STATE.cleanup()
 
 
 def wait_for(manager, job_id, state):
@@ -40,8 +56,8 @@ class JobManagerTests(unittest.TestCase):
         def stream(_command, on_output, **_kwargs):
             on_output("docker output")
 
-        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
-              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+        with (patch("dcdocker.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.jobs.docker.execute_build_streaming", side_effect=stream)):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
             result = wait_for(manager, started["job_id"], "succeeded")
@@ -52,7 +68,7 @@ class JobManagerTests(unittest.TestCase):
         self.assertIsNotNone(result["finished_at"])
 
     def test_failed_job_preserves_error(self):
-        with patch("dcdocker.gui.jobs.builds.build_toolchain",
+        with patch("dcdocker.jobs.builds.build_toolchain",
                    side_effect=RuntimeError("source failed")):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
@@ -69,8 +85,8 @@ class JobManagerTests(unittest.TestCase):
             cancel_event.wait(2)
             raise docker.BuildCancelled()
 
-        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
-              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+        with (patch("dcdocker.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.jobs.docker.execute_build_streaming", side_effect=stream)):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
             self.assertTrue(running.wait(1))
@@ -91,8 +107,8 @@ class JobManagerTests(unittest.TestCase):
             cleaned.set()
             raise docker.BuildCancelled()
 
-        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
-              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+        with (patch("dcdocker.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.jobs.docker.execute_build_streaming", side_effect=stream)):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
             self.assertTrue(running.wait(1))
@@ -113,7 +129,7 @@ class JobManagerTests(unittest.TestCase):
             running.set()
             release.wait(2)
 
-        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=build),
+        with (patch("dcdocker.jobs.builds.build_toolchain", side_effect=build),
               patch("sys.stdout", new_callable=io.StringIO) as terminal):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
@@ -145,7 +161,7 @@ class JobManagerTests(unittest.TestCase):
 
     def test_old_finished_jobs_are_pruned(self):
         with (patch.object(jobs, "MAX_FINISHED_JOBS", 2),
-              patch("dcdocker.gui.jobs.builds.build_toolchain")):
+              patch("dcdocker.jobs.builds.build_toolchain")):
             manager = jobs.JobManager()
             job_ids = []
             for _ in range(4):
@@ -168,8 +184,8 @@ class JobManagerTests(unittest.TestCase):
             release.wait(2)
             runner(("docker", "build"), "Toolchain Docker build")
 
-        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=build),
-              patch("dcdocker.gui.jobs.docker.execute_build_streaming") as stream):
+        with (patch("dcdocker.jobs.builds.build_toolchain", side_effect=build),
+              patch("dcdocker.jobs.docker.execute_build_streaming") as stream):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
             self.assertTrue(cloning.wait(1))
@@ -187,8 +203,8 @@ class JobManagerTests(unittest.TestCase):
             running.set()
             release.wait(2)
 
-        with (patch("dcdocker.gui.jobs.builds.build_toolchain", side_effect=fake_build),
-              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+        with (patch("dcdocker.jobs.builds.build_toolchain", side_effect=fake_build),
+              patch("dcdocker.jobs.docker.execute_build_streaming", side_effect=stream)):
             manager = jobs.JobManager()
             started = manager.start(PAYLOAD)
             self.assertTrue(running.wait(1))
@@ -217,9 +233,9 @@ class JobManagerTests(unittest.TestCase):
             "kos_ports_ref": "master",
             "gldc_ref": "master",
         }
-        with (patch("dcdocker.gui.jobs.sources.ready_context", return_value=context),
-              patch("dcdocker.gui.jobs.builds.build_full_image", side_effect=fake_full),
-              patch("dcdocker.gui.jobs.docker.execute_build_streaming", side_effect=stream)):
+        with (patch("dcdocker.jobs.sources.ready_context", return_value=context),
+              patch("dcdocker.jobs.builds.build_full_image", side_effect=fake_full),
+              patch("dcdocker.jobs.docker.execute_build_streaming", side_effect=stream)):
             manager = jobs.JobManager()
             started = manager.start(payload)
             result = wait_for(manager, started["job_id"], "succeeded")

@@ -11,7 +11,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 from dcdocker import service
-from dcdocker.gui import jobs, routes
+from dcdocker import jobs
+from dcdocker.gui import routes
 
 
 LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1"))

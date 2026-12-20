@@ -148,7 +148,10 @@ async function pollJob() {
       if (job.state === "succeeded") {
         setStatus("Build completed: " + job.image);
       } else {
-        setStatus(job.error || "Build " + job.state + ".", job.state === "failed");
+        let message = job.error || "Build " + job.state + ".";
+        if (job.summary && job.summary.headline) message += " " + job.summary.headline;
+        if (job.log_path) message += " Full log: " + job.log_path;
+        setStatus(message, job.state === "failed");
       }
       return;
     }
