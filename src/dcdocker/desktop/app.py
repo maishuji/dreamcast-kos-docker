@@ -6,8 +6,8 @@ import sys
 APP_ID = "dcdocker"
 MISSING_EXTRA = (
     "The dcdocker desktop app needs the 'desktop' extra (PySide6).\n"
-    "Install it with: uv tool install 'dreamcast-kos-docker[desktop]'\n"
-    "or, from a checkout: make install-bundle && sudo make install"
+    "From a checkout, run it with: make desktop\n"
+    "or install the package with its extra: pip install '.[desktop]'"
 )
 
 

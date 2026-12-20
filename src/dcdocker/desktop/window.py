@@ -1,6 +1,8 @@
 """Qt main window: displays the controller's state and forwards user actions."""
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+import threading
+
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
@@ -24,31 +26,33 @@ class _TaskSignals(QObject):
     failed = Signal(str)
 
 
-class _Task(QRunnable):
-    """Run a function on the thread pool and report back on the UI thread."""
+def _run_task(function, signals):
+    """Thread body: run ``function`` and report through ``signals``.
 
-    def __init__(self, function):
-        super().__init__()
-        self.function = function
-        self.signals = _TaskSignals()
-
-    def run(self):
-        try:
-            result = self.function()
-        except Exception as error:  # pylint: disable=broad-exception-caught
-            self.signals.failed.emit(error_message(error))
-        else:
-            self.signals.done.emit(result)
+    The thread is a daemon, so a slow network request never keeps the app
+    alive after its window closes. If the window (and the signals object) is
+    already gone, the result is dropped.
+    """
+    try:
+        result = function()
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        outcome = (signals.failed, error_message(error))
+    else:
+        outcome = (signals.done, result)
+    try:
+        outcome[0].emit(outcome[1])
+    except RuntimeError:
+        pass
 
 
 class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     """Build form, discovery and plan preview (PRD F1-F3, F12)."""
 
-    def __init__(self, settings_path=None, thread_pool=None):
+    def __init__(self, settings_path=None):
         super().__init__()
         self.settings_path = settings_path
-        self.thread_pool = thread_pool or QThreadPool.globalInstance()
         self._tasks = set()
+        self._closed = False
         self.setWindowTitle("dcdocker")
         self.resize(1100, 720)
 
@@ -200,19 +204,26 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
     def run_task(self, function, on_done, on_failed, button=None):
         """Run ``function`` off the UI thread (PRD N2)."""
-        task = _Task(function)
-        self._tasks.add(task.signals)
+        signals = _TaskSignals(self)
+        self._tasks.add(signals)
 
         def finish():
-            self._tasks.discard(task.signals)
+            self._tasks.discard(signals)
+            signals.deleteLater()
             if button is not None:
                 button.setEnabled(True)
 
-        task.signals.done.connect(lambda result: (finish(), on_done(result)))
-        task.signals.failed.connect(lambda message: (finish(), on_failed(message)))
+        def deliver(callback, value):
+            if self._closed:  # The user closed the window; drop late results.
+                return
+            finish()
+            callback(value)
+
+        signals.done.connect(lambda result: deliver(on_done, result))
+        signals.failed.connect(lambda message: deliver(on_failed, message))
         if button is not None:
             button.setEnabled(False)
-        self.thread_pool.start(task)
+        threading.Thread(target=_run_task, args=(function, signals), daemon=True).start()
 
     def discover_profiles(self):
         """Fill the profile choices from the checkout or the remote catalog."""
@@ -268,6 +279,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             self.kos_path.setText(directory)
 
     def closeEvent(self, event):  # pylint: disable=invalid-name
-        """Save the form when the window closes."""
+        """Save the form when the window closes; ignore later task results."""
+        self._closed = True
         self.save_settings()
         super().closeEvent(event)
