@@ -151,11 +151,12 @@ class JobManagerTests(unittest.TestCase):
             for _ in range(4):
                 job_ids.append(manager.start(PAYLOAD)["job_id"])
                 wait_for(manager, job_ids[-1], "succeeded")
+            self.assertTrue(manager.shutdown(timeout=3))
 
-        for job_id in job_ids[:1]:
+        for job_id in job_ids[:2]:
             with self.assertRaises(jobs.JobNotFound):
                 manager.get(job_id)
-        for job_id in job_ids[1:]:
+        for job_id in job_ids[2:]:
             self.assertEqual(manager.get(job_id)["state"], "succeeded")
 
     def test_cancel_before_docker_starts_skips_docker(self):
