@@ -347,8 +347,17 @@ def fetch_release_branches_gldc():
             if branch.startswith("release/") or branch == "master"]
 
 
+def run_git(command, timeout=None):
+    """Default Git runner: inherit the terminal, raise CalledProcessError on failure.
+
+    Callers such as GUI jobs pass their own runner with the same signature to
+    capture output and support cancellation (see processes.run_checked).
+    """
+    subprocess.run(command, check=True, timeout=timeout)
+
+
 @contextmanager
-def toolchain_checkout(kos_path=None, kos_ref=None):
+def toolchain_checkout(kos_path=None, kos_ref=None, *, run=run_git):
     """Yield local sources unchanged or a fresh checkout owned by this invocation."""
     if kos_path is not None and kos_ref is not None:
         raise click.UsageError("--kos-path conflicts with --kos-ref")
@@ -363,15 +372,12 @@ def toolchain_checkout(kos_path=None, kos_ref=None):
     with TemporaryDirectory(prefix="dc-chain-kos-") as temporary_directory:
         source_path = Path(temporary_directory) / "kos"
         if kos_ref is not None:
-            checkout_ref(defaults.KOS_REPOSITORY, kos_ref, source_path)
+            checkout_ref(defaults.KOS_REPOSITORY, kos_ref, source_path, run=run)
             yield source_path
             return
         print(f"Cloning fresh KallistiOS sources from {defaults.KOS_REPOSITORY}")
         try:
-            subprocess.run(
-                ["git", "clone", "--depth", "1", defaults.KOS_REPOSITORY, str(source_path)],
-                check=True,
-            )
+            run(["git", "clone", "--depth", "1", defaults.KOS_REPOSITORY, str(source_path)])
         except subprocess.CalledProcessError as process_error:
             raise click.ClickException(
                 f"KallistiOS clone failed (exit code {process_error.returncode}). "
@@ -385,7 +391,7 @@ def toolchain_checkout(kos_path=None, kos_ref=None):
         yield source_path
 
 
-def checkout_ref(repository, ref, destination):
+def checkout_ref(repository, ref, destination, *, run=run_git):
     """Fetch the requested ref once and detach at its commit; never fall back to HEAD."""
     commands = (["git", "init", str(destination)],
                 ["git", "-C", str(destination), "remote", "add", "origin", repository],
@@ -393,7 +399,7 @@ def checkout_ref(repository, ref, destination):
                 ["git", "-C", str(destination), "checkout", "--detach", "FETCH_HEAD"])
     try:
         for command in commands:
-            subprocess.run(command, check=True, timeout=300)
+            run(command, timeout=300)
         commit = provenance.git_read(destination, "rev-parse", "--verify", "HEAD^{commit}")
         if not provenance.COMMIT.fullmatch(commit) or (
                 provenance.COMMIT.fullmatch(ref.lower()) and commit != ref.lower()):

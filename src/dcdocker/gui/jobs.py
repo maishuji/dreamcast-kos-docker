@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from dcdocker import builds, docker, service, sources
+from dcdocker import builds, docker, processes, service, sources
 
 
 MAX_LOG_LINES = 2000
@@ -222,6 +222,14 @@ class JobManager:
             )
         return runner
 
+    @staticmethod
+    def _git_runner(job):
+        def run(command, timeout=None):
+            job.append_log("$ " + docker.display_command(command))
+            processes.run_checked(command, on_output=job.append_log,
+                                  cancel_event=job.cancel_event, timeout=timeout)
+        return run
+
     def _run_toolchain(self, job, spec, kos_path, kos_ref):
         def build():
             builds.build_toolchain(
@@ -229,6 +237,7 @@ class JobManager:
                 kos_path,
                 kos_ref=kos_ref,
                 runner=self._runner(job),
+                git_runner=self._git_runner(job),
             )
         self._run(job, build)
 

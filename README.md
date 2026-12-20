@@ -144,9 +144,8 @@ It supports toolchain and full-image builds, source discovery, plan previews,
 live build logs, and cancellation. Discovery and preview do not start Docker;
 Build starts one local job at a time. Closing the browser does not cancel a
 running job, but stopping the GUI (Ctrl+C, or closing its terminal) cancels it
-and waits for Docker to stop. A cancel requested while a fresh KallistiOS
-checkout is still being cloned takes effect when the clone finishes, before
-Docker starts. The GUI keeps the 20 most recent finished jobs and the last 2000
+and waits for Docker to stop. Git output from a fresh KallistiOS checkout
+appears in the build log, and a cancel stops the clone. The GUI keeps the 20 most recent finished jobs and the last 2000
 log lines of each job. Keep the CLI for scripts and other unattended automation.
 
 ### List Profiles and Snapshots
