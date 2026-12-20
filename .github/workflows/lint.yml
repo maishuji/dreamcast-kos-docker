@@ -29,6 +29,9 @@ jobs:
             pyproject.toml
             uv.lock
 
+      - name: Install Qt runtime libraries for the desktop GUI
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libfontconfig1 libxkbcommon0 libdbus-1-3
+
       - name: Install dependencies
         run: make create-dev-env
 
@@ -56,6 +59,9 @@ jobs:
           cache-dependency-glob: |
             pyproject.toml
             uv.lock
+
+      - name: Install Qt runtime libraries for the desktop GUI
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libfontconfig1 libxkbcommon0 libdbus-1-3
 
       - name: Install dependencies
         run: make create-dev-env

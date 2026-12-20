@@ -1,4 +1,6 @@
 UV ?= uv
+# Development and checks include the optional desktop GUI (PySide6).
+DEV_RUN = $(UV) run --locked --extra desktop
 
 # System-wide installation layout. Override PREFIX for another location and
 # DESTDIR to stage the files for a package.
@@ -19,20 +21,24 @@ STAGE_STAMP = $(STAGE_DIR)/.stamp
 PACKAGE_SOURCES := Makefile pyproject.toml uv.lock \
 	$(shell find src/dcdocker -type f -not -path '*/__pycache__/*')
 
-.PHONY: gui lint ruff test test-package create-env create-dev-env \
+.PHONY: gui desktop lint ruff test test-package create-env create-dev-env \
 	install-bundle install uninstall clean-install-bundle
 
 gui:
 	$(UV) run --locked --no-dev dcdocker gui
 
+# Run the native desktop app from the checkout (needs the desktop extra).
+desktop:
+	$(UV) run --locked --no-dev --extra desktop dcdocker-desktop
+
 lint: ruff
-	$(UV) run --locked python -m pylint src/dcdocker src/dcdocker/assets/kos-ready/source_build.py build_dc_toolchain_image.py build_dc_kos_full_image.py tests
+	$(DEV_RUN) python -m pylint src/dcdocker src/dcdocker/assets/kos-ready/source_build.py build_dc_toolchain_image.py build_dc_kos_full_image.py tests
 
 ruff:
-	$(UV) run --locked ruff check src/dcdocker src/dcdocker/assets/kos-ready/source_build.py build_dc_toolchain_image.py build_dc_kos_full_image.py tests
+	$(DEV_RUN) ruff check src/dcdocker src/dcdocker/assets/kos-ready/source_build.py build_dc_toolchain_image.py build_dc_kos_full_image.py tests
 
 test:
-	$(UV) run --locked python -m unittest discover -s tests -v
+	QT_QPA_PLATFORM=offscreen $(DEV_RUN) python -m unittest discover -s tests -v
 
 test-package:
 	DCDOCKER_TEST_PACKAGES=1 $(UV) run --locked python -m unittest discover -s tests -p test_package_install.py -v
@@ -41,7 +47,7 @@ create-env:
 	$(UV) sync --locked --no-dev
 
 create-dev-env:
-	$(UV) sync --locked
+	$(UV) sync --locked --extra desktop
 
 # Build a relocatable environment containing the locked runtime dependencies
 # and a non-editable copy of dcdocker. Run it as your user before
@@ -75,7 +81,7 @@ install:
 	sed 's|@BINDIR@|$(BINDIR)|g' packaging/linux/dcdocker.desktop.in \
 		> $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
 	chmod 644 $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
-	install -Dm644 packaging/linux/dcdocker.svg \
+	install -Dm644 src/dcdocker/desktop/dcdocker.svg \
 		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg
 	@if [ -z "$(DESTDIR)" ]; then \
 		update-desktop-database -q $(DATADIR)/applications 2>/dev/null || true; \
