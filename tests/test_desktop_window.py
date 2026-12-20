@@ -70,6 +70,19 @@ class WindowTests(unittest.TestCase):
         self.assertIn("loads", written)
         self.assertIsInstance(app.missing_platform_libraries(), list)
 
+    def test_runtime_check_forces_offscreen(self):
+        """--check ignores a user platform so it works without a display."""
+        with (patch.dict("os.environ", {"QT_QPA_PLATFORM": "xcb"}),
+              patch("sys.stdout")):
+            self.assertEqual(app.main(["dcdocker-desktop", "--check"]), 0)
+            self.assertEqual(os.environ["QT_QPA_PLATFORM"], "offscreen")
+
+    def test_missing_platform_libraries_reports_ldd_misses(self):
+        output = "\tlibxcb-cursor.so.0 => not found\n\tlibc.so.6 => /lib/libc.so.6\n"
+        with patch("dcdocker.desktop.app.subprocess.run") as run:
+            run.return_value.stdout = output
+            self.assertEqual(app.missing_platform_libraries(), ["libxcb-cursor.so.0"])
+
     def test_application_identity_and_icon(self):
         self.assertEqual(self.application.desktopFileName(), "dcdocker")
         self.assertFalse(self.application.windowIcon().isNull())

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import importlib.util
+import os
 from pathlib import Path
 
 import click
@@ -315,6 +316,25 @@ def main():
     """Build images and list KOS development sources."""
 
 
+def desktop_unavailable_reason(environ=None):
+    """Return why the desktop app cannot start here, or None if it can.
+
+    Checked before starting Qt, because Qt aborts the process when it finds no
+    display, which would leave ``dcdocker gui`` without its browser fallback.
+    """
+    environ = os.environ if environ is None else environ
+    if importlib.util.find_spec("PySide6") is None:
+        return "The desktop app is not installed (desktop extra)"
+    if not environ.get("DISPLAY") and not environ.get("WAYLAND_DISPLAY") \
+            and environ.get("QT_QPA_PLATFORM") != "offscreen":
+        return "No display is available for the desktop app"
+    try:
+        importlib.import_module("PySide6.QtWidgets")
+    except ImportError as error:
+        return f"The desktop app cannot load Qt ({error})"
+    return None
+
+
 @main.command()
 @click.option("--host", default="127.0.0.1", show_default=True,
               help="Loopback host for the local browser GUI.")
@@ -333,12 +353,12 @@ def gui(ctx, host, port, no_browser, web):
     web_options = any(ctx.get_parameter_source(name) is not ParameterSource.DEFAULT
                       for name in ("host", "port", "no_browser"))
     if not web and not web_options:
-        if importlib.util.find_spec("PySide6") is not None:
+        reason = desktop_unavailable_reason()
+        if reason is None:
             # pylint: disable-next=import-outside-toplevel
             from dcdocker.desktop import app as desktop_app
             ctx.exit(desktop_app.main(["dcdocker-desktop"]))
-        click.echo("The desktop app is not installed (desktop extra); "
-                   "starting the browser GUI.", err=True)
+        click.echo(f"{reason}; starting the browser GUI.", err=True)
     try:
         # Imported here so other commands do not load the HTTP server.
         from dcdocker.gui import server as gui_server  # pylint: disable=import-outside-toplevel

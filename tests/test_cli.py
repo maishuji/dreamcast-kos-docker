@@ -1,5 +1,6 @@
 """Installed command routing, aliases, and offline help contracts."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -194,14 +195,37 @@ class LazyGuiImportTests(unittest.TestCase):
 
 class GuiRoutingTests(unittest.TestCase):
     """dcdocker gui prefers the desktop app and keeps the browser GUI (ADR-0003)."""
-    def invoke(self, *arguments, desktop_installed=True):
+    def invoke(self, *arguments, desktop_installed=True, display=":0"):
         """Run `dcdocker gui` with the desktop app present or missing."""
         spec = object() if desktop_installed else None
+        environ = {"DISPLAY": display} if display else {}
         with (patch("dcdocker.cli.importlib.util.find_spec", return_value=spec),
+              patch.dict("os.environ", environ),
               patch("dcdocker.desktop.app.main", return_value=0) as desktop,
               patch("dcdocker.gui.server.serve") as serve):
+            if not display:
+                for name in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
+                    os.environ.pop(name, None)
             result = CliRunner().invoke(cli.main, ["gui", *arguments])
         return result, desktop, serve
+
+    def test_no_display_falls_back_to_the_browser_gui(self):
+        """Over SSH, Qt would abort; the browser GUI starts instead."""
+        result, desktop, serve = self.invoke(display=None)
+        self.assertEqual(result.exit_code, 0, result.output)
+        desktop.assert_not_called()
+        serve.assert_called_once()
+        self.assertIn("No display", result.output)
+
+    def test_unavailable_reasons(self):
+        """Each missing piece gives its own reason; a display and Qt give None."""
+        with patch("dcdocker.cli.importlib.util.find_spec", return_value=None):
+            self.assertIn("not installed", cli.desktop_unavailable_reason({"DISPLAY": ":0"}))
+        with patch("dcdocker.cli.importlib.util.find_spec", return_value=object()):
+            self.assertIn("No display", cli.desktop_unavailable_reason({}))
+            with patch.dict("sys.modules", {"PySide6.QtWidgets": None}):
+                self.assertIn("cannot load Qt",
+                              cli.desktop_unavailable_reason({"WAYLAND_DISPLAY": "w"}))
 
     def test_desktop_app_is_preferred(self):
         """Without options, the desktop app starts."""
