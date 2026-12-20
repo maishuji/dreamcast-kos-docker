@@ -38,6 +38,7 @@ include = [
     "/kos-alpine",
     "/tests",
     "/Makefile",
+    "/packaging",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",

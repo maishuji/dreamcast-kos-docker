@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="#1f4e79"/>
+  <rect x="12" y="30" width="40" height="22" rx="3" fill="#f28c28"/>
+  <path d="M12 38h40M12 45h40M25 30v22M39 30v22" stroke="#1f4e79" stroke-width="2"/>
+  <text x="32" y="24" fill="#ffffff" font-family="sans-serif" font-size="14"
+        font-weight="bold" text-anchor="middle">KOS</text>
+</svg>

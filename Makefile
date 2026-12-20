@@ -1,6 +1,25 @@
 UV ?= uv
 
-.PHONY: gui lint ruff test test-package create-env create-dev-env
+# System-wide installation layout. Override PREFIX for another location and
+# DESTDIR to stage the files for a package.
+PREFIX ?= /usr/local
+DESTDIR ?=
+BINDIR ?= $(PREFIX)/bin
+LIBDIR ?= $(PREFIX)/lib
+DATADIR ?= $(PREFIX)/share
+APPDIR = $(LIBDIR)/dcdocker
+# Interpreter used by the installed environment; it must be readable by every
+# user, so uv-managed interpreters under a home directory are not used.
+INSTALL_PYTHON ?= python3
+
+STAGE_DIR = build/install
+STAGE_VENV = $(STAGE_DIR)/dcdocker
+STAGE_STAMP = $(STAGE_DIR)/.stamp
+PACKAGE_SOURCES := pyproject.toml uv.lock \
+	$(shell find src/dcdocker -type f -not -path '*/__pycache__/*')
+
+.PHONY: gui lint ruff test test-package create-env create-dev-env \
+	install-bundle install uninstall clean-install-bundle
 
 gui:
 	$(UV) run --locked --no-dev dcdocker gui
@@ -22,3 +41,47 @@ create-env:
 
 create-dev-env:
 	$(UV) sync --locked
+
+# Build a relocatable environment containing the locked runtime dependencies
+# and a non-editable copy of dcdocker. Run it as your user before
+# `sudo make install` so root does not need uv.
+install-bundle: $(STAGE_STAMP)
+
+$(STAGE_STAMP): $(PACKAGE_SOURCES)
+	rm -rf $(STAGE_VENV)
+	$(UV) venv --quiet --relocatable --no-managed-python \
+		--python $(INSTALL_PYTHON) $(STAGE_VENV)
+	UV_PROJECT_ENVIRONMENT=$(abspath $(STAGE_VENV)) $(UV) sync --quiet --locked \
+		--no-dev --no-editable --compile-bytecode --no-managed-python \
+		--python $(INSTALL_PYTHON)
+	$(STAGE_VENV)/bin/dcdocker --help > /dev/null
+	touch $@
+
+install: $(STAGE_STAMP)
+	rm -rf $(DESTDIR)$(APPDIR)
+	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR)
+	cp -R $(STAGE_VENV) $(DESTDIR)$(APPDIR)
+	chmod -R u+rwX,go+rX,go-w $(DESTDIR)$(APPDIR)
+	ln -sfn $(APPDIR)/bin/dcdocker $(DESTDIR)$(BINDIR)/dcdocker
+	install -d $(DESTDIR)$(DATADIR)/applications
+	sed 's|@BINDIR@|$(BINDIR)|g' packaging/linux/dcdocker.desktop.in \
+		> $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
+	chmod 644 $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
+	install -Dm644 packaging/linux/dcdocker.svg \
+		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg
+	@if [ -z "$(DESTDIR)" ]; then \
+		update-desktop-database -q $(DATADIR)/applications 2>/dev/null || true; \
+		gtk-update-icon-cache -q -t $(DATADIR)/icons/hicolor 2>/dev/null || true; \
+	fi
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/dcdocker
+	rm -rf $(DESTDIR)$(APPDIR)
+	rm -f $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop
+	rm -f $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg
+	@if [ -z "$(DESTDIR)" ]; then \
+		update-desktop-database -q $(DATADIR)/applications 2>/dev/null || true; \
+	fi
+
+clean-install-bundle:
+	rm -rf $(STAGE_DIR)
