@@ -108,6 +108,14 @@ class IsolationTests(unittest.TestCase):
                                 text=True, check=True)
         self.assertEqual(result.stdout.strip(), "False")
 
+    def test_check_reports_missing_pyside(self):
+        with (patch.dict(sys.modules, {"PySide6": None, "PySide6.QtCore": None,
+                                       "PySide6.QtWidgets": None}),
+              patch("sys.stderr") as stderr):
+            self.assertEqual(app.main(["dcdocker-desktop", "--check"]), 1)
+        written = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("PySide6 cannot be imported", written)
+
     def test_missing_extra_prints_install_hint(self):
         with (patch.dict(sys.modules, {"PySide6": None, "PySide6.QtWidgets": None}),
               patch("sys.stderr") as stderr):

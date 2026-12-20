@@ -36,7 +36,8 @@ Option 2.
     installed, and the browser GUI otherwise, with a one-line hint about the
     extra.
   - `dcdocker gui --web` always starts the browser GUI.
-  - `make gui` keeps running `dcdocker gui`.
+  - `make gui` runs `dcdocker gui --web`, and `make desktop` starts the
+    desktop app, so each target starts one known GUI.
 - **Install:** `make install` installs the desktop launcher only. The browser
   GUI stays reachable through `dcdocker gui --web`.
 - **Review point:** if the browser GUI needs significant work to keep up with
