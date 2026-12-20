@@ -57,7 +57,7 @@ def execute_build_streaming(command, on_output=None, cancel_event=None,
             "Docker is required to build the image. Install Docker and try again."
         ) from error
     except OSError as error:
-        raise click.ClickException(f"{description} output failed: {error}") from error
+        raise click.ClickException(f"{description} could not run: {error}") from error
     if return_code != 0:
         raise click.ClickException(
             f"{description} failed (exit code {return_code}). "
