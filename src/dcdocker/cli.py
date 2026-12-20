@@ -85,16 +85,16 @@ def prompt_choice(prompt, choices):
 
 
 def choose_snapshot(source, tags):
-    """Choose a discovered tag year or explicitly select the moving master branch."""
+    """Choose the moving master branch or a tag year, then a tag (newest first)."""
     branch = "master (branch)"
     year = prompt_choice(
-        f"\nChoose a snapshot tag year for {source}, or the master branch:",
-        [*sources.snapshot_years(tags), branch],
+        f"\nChoose the master branch, or a snapshot tag year for {source}:",
+        [branch, *sources.snapshot_years(tags)],
     )
     if year == branch:
         return "master"
     return prompt_choice(f"\nChoose a {source} snapshot tag:",
-                         sources.filter_tags_by_year(tags, year))
+                         sources.newest_refs(sources.filter_tags_by_year(tags, year)))
 
 
 def choose_snapshot_kos():
@@ -113,7 +113,7 @@ def choose_snapshot_gldc():
     """
     return prompt_choice(
         "\nChoose a release branch for GLdc (master for latest):",
-        sources.fetch_release_branches_gldc(),
+        sources.newest_refs(sources.fetch_release_branches_gldc()),
     )
 
 

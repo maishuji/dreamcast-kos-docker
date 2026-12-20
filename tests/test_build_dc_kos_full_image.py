@@ -52,7 +52,7 @@ class FullImageBuildTests(unittest.TestCase):
             self.assertTrue((context / name).is_file())
 
     @staticmethod
-    def invoke(args=(), answers="3\n3\n1\n1\n"):
+    def invoke(args=(), answers="1\n1\n1\n1\n"):
         """Default menu answers choose master for all sources and confirm."""
         return CliRunner().invoke(full_image.main, ["-u", "test", *args], input=answers)
 
@@ -82,7 +82,7 @@ class FullImageBuildTests(unittest.TestCase):
             Mock(status_code=200, headers={}, links={},
                  json=Mock(return_value=[{"name": "release/03MAR25"}])),
         ]
-        result = self.invoke(["-p", "custom"], "1\n1\n1\n1\n1\n1\n")
+        result = self.invoke(["-p", "custom"], "2\n1\n2\n1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
         command = self.docker.call_args.args[0]
         self.assertIn("test/dc-kos-image:custom-01mar25-kp02mar25-gl03mar25", command)
@@ -91,7 +91,7 @@ class FullImageBuildTests(unittest.TestCase):
         self.assertIn("snapshot_gldc=release/03MAR25", command)
 
     def test_explicit_kos_ports_skips_its_menu_and_discovery(self):
-        result = self.invoke(["--kos-ports-branch", "feature/My-Branch"], "3\n1\n1\n")
+        result = self.invoke(["--kos-ports-branch", "feature/My-Branch"], "1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(self.http.call_count, 2)
         self.assertNotIn(defaults.KOS_PORTS_TAGS_URL,
@@ -102,7 +102,7 @@ class FullImageBuildTests(unittest.TestCase):
         self.assertNotIn("year for the snapshot for kos-ports", result.output)
 
     def test_declining_confirmation_does_not_build(self):
-        result = self.invoke(answers="3\n3\n1\n2\n")
+        result = self.invoke(answers="1\n1\n1\n2\n")
         self.assertEqual(result.exit_code, 1)
         self.assertIn("cancelled", result.output)
         self.docker.assert_not_called()
@@ -172,14 +172,14 @@ class FullImageBuildTests(unittest.TestCase):
                 self.docker.assert_not_called()
 
     def test_invalid_menu_answers_retry(self):
-        result = self.invoke(answers="bad\n0\n4\n3\n3\n1\n1\n")
+        result = self.invoke(answers="bad\n0\n4\n1\n1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("Invalid input", result.output)
         self.assertIn("Invalid selection", result.output)
         self.docker.assert_called_once()
 
     def test_eof_and_keyboard_interrupt_abort_each_prompt(self):
-        for completed in ([], ["3"], ["3", "3"], ["3", "3", "1"]):
+        for completed in ([], ["1"], ["1", "1"], ["1", "1", "1"]):
             for error in (EOFError, KeyboardInterrupt):
                 with self.subTest(completed=completed, error=error):
                     with patch("builtins.input", side_effect=[*completed, error()]):
