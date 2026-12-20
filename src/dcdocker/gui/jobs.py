@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from dataclasses import dataclass, field
 from io import TextIOBase
+import sys
 import threading
 import time
 import uuid
@@ -90,19 +91,28 @@ class _Job:  # pylint: disable=too-many-instance-attributes
 
 
 class _JobOutput(TextIOBase):
-    """Text stream adapter for build functions that still use print()."""
+    """Text stream adapter for build functions that still use print().
+
+    redirect_stdout() is process-wide, so output from other threads (HTTP
+    handlers, the shutdown message) is forwarded to the original stream.
+    """
 
     def __init__(self, job):
         super().__init__()
         self.job = job
+        self.owner = threading.current_thread()
+        self.fallback = sys.stdout
 
     def write(self, text):
+        if threading.current_thread() is not self.owner:
+            return self.fallback.write(text)
         for line in text.splitlines():
             self.job.append_log(line)
         return len(text)
 
     def flush(self):
-        return None
+        if threading.current_thread() is not self.owner:
+            self.fallback.flush()
 
 
 class JobManager:
@@ -111,6 +121,7 @@ class JobManager:
     def __init__(self):
         self._jobs = {}
         self._active = None
+        self._thread = None
         self._lock = threading.Lock()
 
     def start(self, payload):
@@ -141,12 +152,12 @@ class JobManager:
             )
             self._jobs[job.job_id] = job
             self._active = job.job_id
-        thread = threading.Thread(
-            target=target,
-            args=(job, *arguments),
-            daemon=True,
-        )
-        thread.start()
+            self._thread = threading.Thread(
+                target=target,
+                args=(job, *arguments),
+                daemon=True,
+            )
+            self._thread.start()
         return job.snapshot()
 
     def get(self, job_id):
@@ -169,6 +180,17 @@ class JobManager:
                 job.state = "cancelling"
                 job.cancel_event.set()
         return job.snapshot()
+
+    def shutdown(self, timeout=15):
+        """Cancel the active build and wait for its cleanup; return True when it ended."""
+        with self._lock:
+            job_id, thread = self._active, self._thread
+        if job_id is not None:
+            self.cancel(job_id)
+        if thread is None:
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
 
     def _runner(self, job):
         def runner(command, description):
