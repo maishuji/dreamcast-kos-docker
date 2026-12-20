@@ -11,6 +11,14 @@ dependencies = [
 [project.scripts]
 dcdocker = "dcdocker.cli:main"
 
+[project.gui-scripts]
+dcdocker-desktop = "dcdocker.desktop.app:main"
+
+[project.optional-dependencies]
+desktop = [
+    "PySide6-Essentials==6.12.1",
+]
+
 [dependency-groups]
 dev = [
     "pylint==4.0.8",
@@ -20,6 +28,13 @@ dev = [
 [build-system]
 requires = ["hatchling==1.27.0"]
 build-backend = "hatchling.build"
+
+[tool.pylint.main]
+extension-pkg-allow-list = ["PySide6"]
+
+[tool.pylint.typecheck]
+# Qt signals are created at runtime; pylint cannot see their methods.
+generated-members = ["connect", "disconnect", "emit"]
 
 [tool.ruff]
 target-version = "py311"

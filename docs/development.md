@@ -12,7 +12,19 @@ and the repository dependencies:
 make create-dev-env
 ```
 
-This runs `uv sync --locked` and installs the pinned development tools.
+This runs `uv sync --locked --extra desktop` and installs the pinned
+development tools and the optional desktop GUI dependency (PySide6). Start the
+desktop app from the checkout with:
+
+```sh
+make desktop
+```
+
+The desktop code keeps Qt out of `dcdocker.desktop.controller`, which holds
+form state, validation, discovery and settings and is tested without a
+display. `make test` runs the Qt window tests offscreen
+(`QT_QPA_PLATFORM=offscreen`); they are skipped when PySide6 is not
+installed. See the [desktop PRD](prd/desktop-app.md) and its ADRs.
 
 ## Checks
 
