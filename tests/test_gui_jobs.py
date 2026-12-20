@@ -234,7 +234,7 @@ class StreamingDockerTests(unittest.TestCase):
     def test_streaming_runner_forwards_combined_output(self):
         process = unittest.mock.Mock()
         process.pid = 123
-        process.stdout = iter(("first\n", "second\n"))
+        process.stdout = io.StringIO("first\nsecond\n")
         process.wait.return_value = 0
         with patch("dcdocker.docker.subprocess.Popen", return_value=process) as popen:
             output = []

@@ -118,8 +118,14 @@ def plan_full_image(spec, build_context):
     return BuildPlan(image, command)
 
 
-def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None, runner=None):
-    """Keep owned sources alive throughout Docker execution and clean up on exit."""
+# pylint: disable-next=too-many-arguments
+def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None, runner=None,
+                    git_runner=None):
+    """Keep owned sources alive throughout Docker execution and clean up on exit.
+
+    ``runner`` runs Docker and ``git_runner`` runs Git (see sources.run_git);
+    both default to plain subprocess calls that print to the terminal.
+    """
     runner = docker.execute_build if runner is None else runner
     report = provenance.new_report("dc-chain", spec, plan_toolchain(spec, "<fresh-kos>"))
     report["sources"]["kos"] = {
@@ -129,7 +135,8 @@ def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None, ru
         "selection": "local" if kos_path is not None else "remote",
     }
     with provenance.reporting(metadata_file, report):
-        with sources.toolchain_checkout(kos_path, kos_ref) as source_path:
+        checkout_options = {} if git_runner is None else {"run": git_runner}
+        with sources.toolchain_checkout(kos_path, kos_ref, **checkout_options) as source_path:
             arguments = sources.validate_toolchain(source_path, spec.gdb, spec.profile)
             plan = plan_toolchain(spec, source_path, supported_args=arguments)
             source = provenance.inspect_source(source_path, kos_ref)
