@@ -111,9 +111,12 @@ need uv. `sudo make install` copies it to `/usr/local/lib/dcdocker` and adds:
 - `/usr/local/share/icons/hicolor/scalable/apps/dcdocker.svg`: the launcher
   icon.
 
-The environment uses the system `python3` (3.11 or newer). Interpreters
-managed by uv are not used because other users may not be able to read them.
-Choose another interpreter with `INSTALL_PYTHON=/usr/bin/python3.12`. Set
+The environment uses `/usr/bin/python3`, which must be Python 3.11 or newer.
+Interpreters under a home directory (uv-managed, pyenv, conda) are avoided
+because other users may not be able to read them. Choose another interpreter
+by path with `make install-bundle INSTALL_PYTHON=/usr/bin/python3.12`.
+`sudo make install` never rebuilds; it stops with an error if the bundle is
+missing or older than the sources. Set
 `PREFIX=$HOME/.local` to install for your user only, without `sudo`. For
 packaging, use `DESTDIR` to stage the files.
 
