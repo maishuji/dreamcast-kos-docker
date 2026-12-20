@@ -289,7 +289,11 @@ class JobManager:
                 if self._active == job.job_id:
                     self._active = None
             return
-        self._open_log(job)
+        try:
+            self._open_log(job)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            job.log = buildlog.BuildLog(None, f"Cannot write the build log: {error}")
+            job.append_log(f"Warning: {job.log.error}")
         state, failure = "succeeded", None
         try:
             with redirect_stdout(_JobOutput(job)):
@@ -300,6 +304,9 @@ class JobManager:
             state, failure = "failed", error
         try:
             self._finish_log(job, state, failure)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            job.append_log(f"Warning: cannot finish the build log: {error}")
+            job.log.close({})
         finally:
             job.set_state(state, None if failure is None else str(failure))
             with self._lock:
@@ -310,7 +317,9 @@ class JobManager:
     def _open_log(self, job):
         directory = self.log_directory
         job.log = buildlog.BuildLog.create(directory, job.build_type, job.image, job.header)
-        buildlog.prune(directory, keep=[job.log.path])
+        with self._lock:
+            shown = [other.log.path for other in self._jobs.values() if other.log is not None]
+        buildlog.prune(directory, keep=[job.log.path, *shown])
         if job.log.error:
             job.append_log(f"Warning: {job.log.error}")
 
