@@ -58,19 +58,36 @@ class DiscoveryTests(unittest.TestCase):
                           return_value=["01JAN24", "02FEB27", "feature", "master"]):
             self.assertEqual(
                 sources.fetch_snapshot_entries("kos"),
-                [("tag", "01JAN24"), ("tag", "02FEB27"), ("branch", "master")],
+                [("branch", "master"), ("tag", "02FEB27"), ("tag", "01JAN24")],
             )
             self.assertEqual(
                 sources.fetch_snapshot_entries("kos", 2027),
-                [("tag", "02FEB27"), ("branch", "master")],
+                [("branch", "master"), ("tag", "02FEB27")],
             )
+
+    def test_snapshot_entries_put_master_then_newest_dates_first(self):
+        """Upstream returns DDMMMYY tags alphabetically; sort them by date."""
+        upstream = ["27JUL24", "26JAN25", "25JAN25", "23FEB25", "22SEP24",
+                    "20DEC26", "18JUL26", "17AUG25", "16NOV24"]
+        with patch.object(sources, "fetch_snapshot_kos_tags", return_value=upstream):
+            refs = [ref for _, ref in sources.fetch_snapshot_entries("kos")]
+        self.assertEqual(refs, ["master", "20DEC26", "18JUL26", "17AUG25", "23FEB25",
+                                "26JAN25", "25JAN25", "16NOV24", "22SEP24", "27JUL24"])
+
+    def test_newest_first_keeps_undated_refs_last(self):
+        entries = [("branch", "release/01JAN24"), ("branch", "feature"),
+                   ("branch", "release/05MAR26"), ("branch", "master")]
+        self.assertEqual([ref for _, ref in sources.newest_first(entries)],
+                         ["master", "release/05MAR26", "release/01JAN24", "feature"])
+        self.assertEqual(sources.snapshot_date("09DEC24"), (2024, 12, 9))
+        self.assertIsNone(sources.snapshot_date("9DEC24"))
 
     def test_snapshot_entries_keep_gldc_release_branches(self):
         with patch.object(sources, "fetch_release_branches_gldc",
                           return_value=["release/01JAN24", "master"]):
             self.assertEqual(
                 sources.fetch_snapshot_entries("gldc"),
-                [("branch", "release/01JAN24"), ("branch", "master")],
+                [("branch", "master"), ("branch", "release/01JAN24")],
             )
             with self.assertRaisesRegex(click.UsageError, "--year applies only"):
                 sources.fetch_snapshot_entries("gldc", 2024)
@@ -112,7 +129,7 @@ class DiscoveryTests(unittest.TestCase):
                     sources, "fetch_snapshot_kos_tags", return_value=["01JAN25"]) as fetch:
             self.assertEqual(
                 sources.fetch_snapshot_entries("kos", use_cache=True),
-                [("tag", "01JAN25"), ("branch", "master")],
+                [("branch", "master"), ("tag", "01JAN25")],
             )
             sources.fetch_snapshot_entries("kos", use_cache=True)
             sources.fetch_snapshot_entries("kos")
