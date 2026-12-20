@@ -8,14 +8,15 @@ BINDIR ?= $(PREFIX)/bin
 LIBDIR ?= $(PREFIX)/lib
 DATADIR ?= $(PREFIX)/share
 APPDIR = $(LIBDIR)/dcdocker
-# Interpreter used by the installed environment; it must be readable by every
-# user, so uv-managed interpreters under a home directory are not used.
-INSTALL_PYTHON ?= python3
+# Interpreter used by the installed environment. It must be readable by every
+# user, so give an executable path rather than a version request: uv would
+# otherwise accept any Python 3 on PATH, including pyenv or conda under $HOME.
+INSTALL_PYTHON ?= /usr/bin/python3
 
 STAGE_DIR = build/install
 STAGE_VENV = $(STAGE_DIR)/dcdocker
 STAGE_STAMP = $(STAGE_DIR)/.stamp
-PACKAGE_SOURCES := pyproject.toml uv.lock \
+PACKAGE_SOURCES := Makefile pyproject.toml uv.lock \
 	$(shell find src/dcdocker -type f -not -path '*/__pycache__/*')
 
 .PHONY: gui lint ruff test test-package create-env create-dev-env \
@@ -57,7 +58,14 @@ $(STAGE_STAMP): $(PACKAGE_SOURCES)
 	$(STAGE_VENV)/bin/dcdocker --help > /dev/null
 	touch $@
 
-install: $(STAGE_STAMP)
+# Never rebuild here: under sudo that would run uv as root and leave a
+# root-owned build/ directory behind.
+install:
+	@if ! $(MAKE) --no-print-directory -q install-bundle; then \
+		echo "error: the install bundle is missing or out of date." >&2; \
+		echo "Run 'make install-bundle' as your user, then 'sudo make install'." >&2; \
+		exit 1; \
+	fi
 	rm -rf $(DESTDIR)$(APPDIR)
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR)
 	cp -R $(STAGE_VENV) $(DESTDIR)$(APPDIR)
@@ -81,6 +89,7 @@ uninstall:
 	rm -f $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg
 	@if [ -z "$(DESTDIR)" ]; then \
 		update-desktop-database -q $(DATADIR)/applications 2>/dev/null || true; \
+		gtk-update-icon-cache -q -t $(DATADIR)/icons/hicolor 2>/dev/null || true; \
 	fi
 
 clean-install-bundle:
