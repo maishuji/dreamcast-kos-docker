@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import TextIO
 
 
@@ -22,6 +23,9 @@ HISTORY_FILE = "history.jsonl"
 
 STEP = re.compile(r"^#(\d+) \[")
 STEP_ERROR = re.compile(r"^#(\d+) ERROR\b")
+# Plain BuildKit prefixes command output with "#<step> <seconds> ".
+STEP_OUTPUT = re.compile(r"^#(\d+) \d+\.\d+ ")
+PROTECT_RECENT_SECONDS = 3600
 # Case-sensitive on purpose: compiler output is full of lower-case "error"
 # words (strerror, -Werror, "0 errors") that are not failures.
 ERROR_LINE = re.compile(
@@ -30,8 +34,13 @@ ERROR_LINE = re.compile(
 
 
 def default_directory():
-    """Return ``$XDG_STATE_HOME/dcdocker/builds`` (default ``~/.local/state``)."""
-    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    """Return ``$XDG_STATE_HOME/dcdocker/builds`` (default ``~/.local/state``).
+
+    A relative ``XDG_STATE_HOME`` is ignored, as the XDG specification requires.
+    """
+    state = os.environ.get("XDG_STATE_HOME", "")
+    if not os.path.isabs(state):
+        state = str(Path.home() / ".local" / "state")
     return Path(state) / "dcdocker" / "builds"
 
 
@@ -59,10 +68,18 @@ class FailureTracker:  # pylint: disable=too-many-instance-attributes
         self._excerpt = deque(maxlen=EXCERPT_LINES)
         self._tail = deque(maxlen=TAIL_LINES)
         self._headline = None
+        self._step_headlines = {}
+        self._failed_number = None
+        self._step_error_line = None
         self._skipped = False
+        self._lock = threading.Lock()
 
     def feed(self, line):
-        """Record one output line."""
+        """Record one output line; safe to call from several threads."""
+        with self._lock:
+            self._feed(line)
+
+    def _feed(self, line):
         self._tail.append(line)
         step = STEP.match(line)
         if step:
@@ -73,9 +90,17 @@ class FailureTracker:  # pylint: disable=too-many-instance-attributes
         failed = STEP_ERROR.match(line)
         if failed and self._failed_step is None:
             self._failed_step = self._steps.get(failed.group(1))
-        if ERROR_LINE.search(line):
+            self._failed_number = failed.group(1)
+            self._step_error_line = line.strip()
+        output = STEP_OUTPUT.match(line)
+        text = line[output.end():] if output else line
+        if ERROR_LINE.search(text):
             if self._headline is None:
-                self._headline = line.strip()
+                self._headline = text.strip()
+            if output and output.group(1) not in self._step_headlines:
+                self._step_headlines[output.group(1)] = text.strip()
+                if len(self._step_headlines) > 500:
+                    self._step_headlines.pop(next(iter(self._step_headlines)))
             if self._excerpt and self._skipped:
                 self._excerpt.append("...")
             self._excerpt.extend(self._before)
@@ -92,8 +117,19 @@ class FailureTracker:  # pylint: disable=too-many-instance-attributes
             self._before.append(line)
 
     def summary(self, exit_code=None, error=None):
-        """Return the failure summary of everything fed so far."""
-        headline = self._headline or (str(error) if error else None)
+        """Return the failure summary of everything fed so far.
+
+        The headline prefers the first error printed by the failing BuildKit
+        step, then that step's ERROR line, so an earlier harmless error line
+        in another step does not hide the real failure.
+        """
+        with self._lock:
+            return self._summary(exit_code, error)
+
+    def _summary(self, exit_code, error):
+        headline = (self._step_headlines.get(self._failed_number)
+                    or self._step_error_line or self._headline
+                    or (str(error) if error else None))
         if headline is None and self._tail:
             headline = self._tail[-1]
         return {
@@ -183,7 +219,9 @@ def append_history(directory, record):
         records = read_history(directory, limit=None)
         if len(records) > 2 * MAX_HISTORY_RECORDS:
             keep = records[:MAX_HISTORY_RECORDS]
-            temporary = path.with_suffix(".tmp")
+            # Trimming is not atomic across processes: a record appended by
+            # another dcdocker process during this rewrite can be lost.
+            temporary = path.with_name(f"{HISTORY_FILE}.{os.getpid()}.tmp")
             temporary.write_text("".join(json.dumps(item, sort_keys=True) + "\n"
                                          for item in reversed(keep)), encoding="utf-8")
             temporary.replace(path)
@@ -212,8 +250,14 @@ def read_history(directory, limit=MAX_HISTORY_RECORDS):
     return records
 
 
-def prune(directory, keep=(), max_files=MAX_LOG_FILES, max_bytes=MAX_LOG_BYTES):
-    """Delete the oldest logs beyond the count and size limits, except ``keep``."""
+def prune(directory, keep=(), max_files=MAX_LOG_FILES, max_bytes=MAX_LOG_BYTES,
+          now=None):
+    """Delete the oldest logs beyond the count and size limits.
+
+    Never deletes ``keep`` or a log modified in the last hour, which may belong
+    to a build running in another dcdocker process.
+    """
+    now = time.time() if now is None else now
     keep = {Path(path).resolve() for path in keep if path}
     try:
         logs = sorted(Path(directory).glob("*.log"), reverse=True)
@@ -222,11 +266,12 @@ def prune(directory, keep=(), max_files=MAX_LOG_FILES, max_bytes=MAX_LOG_BYTES):
     removed, total = [], 0
     for index, path in enumerate(logs):
         try:
-            size = path.stat().st_size
+            status = path.stat()
+            size, modified = status.st_size, status.st_mtime
         except OSError:
             continue
         total += size
-        if path.resolve() in keep:
+        if path.resolve() in keep or now - modified < PROTECT_RECENT_SECONDS:
             continue
         if index >= max_files or total > max_bytes:
             try:

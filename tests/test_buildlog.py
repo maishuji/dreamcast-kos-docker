@@ -53,6 +53,36 @@ class FailureTrackerTests(unittest.TestCase):
         self.assertTrue(any("failed to solve" in line for line in summary["excerpt"]))
         self.assertLessEqual(len(summary["excerpt"]), buildlog.EXCERPT_LINES)
 
+    def test_headline_comes_from_the_failing_step(self):
+        summary = feed([
+            "#3 [1/4] RUN git clone https://example.org/ports",
+            "#3 1.200 fatal: unable to access a mirror; retrying",
+            "#3 DONE 4.0s",
+            "#4 [2/4] RUN make",
+            "#4 9.100 main.c:3:1: error: expected ';'",
+            "#4 ERROR: process \"/bin/sh -c make\" did not complete successfully: exit code: 2",
+        ]).summary(exit_code=1)
+        self.assertEqual(summary["headline"], "main.c:3:1: error: expected ';'")
+        self.assertEqual(summary["step"], "#4 [2/4] RUN make")
+
+    def test_git_fatal_inside_a_buildkit_step_is_an_error(self):
+        summary = feed([
+            "#5 [3/6] RUN git fetch origin release",
+            "#5 0.812 fatal: couldn't find remote ref release",
+            "#5 ERROR: process \"/bin/sh -c git fetch\" did not complete successfully: "
+            "exit code: 128",
+        ]).summary(exit_code=1)
+        self.assertEqual(summary["headline"], "fatal: couldn't find remote ref release")
+
+    def test_step_error_line_is_used_when_the_step_printed_no_error(self):
+        summary = feed([
+            "#6 [4/6] RUN ./configure",
+            "#6 2.000 checking build system type... x86_64",
+            "#6 ERROR: process \"/bin/sh -c ./configure\" did not complete successfully: "
+            "exit code: 1",
+        ]).summary(exit_code=1)
+        self.assertTrue(summary["headline"].startswith("#6 ERROR: process"))
+
     def test_lowercase_error_words_are_not_failures(self):
         summary = feed(["checking for strerror_r... yes", "gcc -Werror=format -c a.c",
                         "0 errors, 2 warnings", "done"]).summary(exit_code=3)
@@ -106,6 +136,20 @@ class BuildLogFileTests(unittest.TestCase):
         self.assertIsNone(log.path)
         self.assertIn("Cannot write the build log", log.error)
 
+    def test_prune_never_deletes_recently_written_logs(self):
+        with TemporaryDirectory() as directory:
+            for number in range(1, 4):
+                (Path(directory) / f"2026010{number}T000000Z-x.log").write_text(
+                    "x", encoding="utf-8")
+            removed = buildlog.prune(directory, max_files=1)
+        self.assertEqual(removed, [])
+
+    def test_relative_xdg_state_home_is_ignored(self):
+        with patch.dict(os.environ, {"XDG_STATE_HOME": "relative/state"}):
+            directory = buildlog.default_directory()
+        self.assertTrue(directory.is_absolute())
+        self.assertEqual(directory.parts[-3:], ("state", "dcdocker", "builds"))
+
     def test_history_is_newest_first_and_skips_corrupt_lines(self):
         with TemporaryDirectory() as directory:
             buildlog.append_history(directory, {"job_id": "a"})
@@ -128,7 +172,8 @@ class BuildLogFileTests(unittest.TestCase):
             paths = [Path(directory) / f"2026010{n}T000000Z-x.log" for n in range(1, 6)]
             for path in paths:
                 path.write_text("x", encoding="utf-8")
-            removed = buildlog.prune(directory, keep=[paths[0]], max_files=2)
+            later = time.time() + 2 * buildlog.PROTECT_RECENT_SECONDS
+            removed = buildlog.prune(directory, keep=[paths[0]], max_files=2, now=later)
             remaining = sorted(path.name for path in Path(directory).glob("*.log"))
         self.assertEqual(sorted(path.name for path in removed),
                          [paths[1].name, paths[2].name])
@@ -181,6 +226,16 @@ class JobLogTests(unittest.TestCase):
         self.assertEqual(history[0]["state"], "failed")
         self.assertEqual(history[0]["log_path"], result["log_path"])
         self.assertEqual(json.loads(json.dumps(history[0])), history[0])
+
+    def test_log_setup_failure_does_not_block_later_builds(self):
+        with patch.object(buildlog.BuildLog, "create", side_effect=RuntimeError("no home")):
+            result = self.run_job(lambda _command, on_output, **_kwargs: on_output("ok"),
+                                  "succeeded")
+        self.assertIsNone(result["log_path"])
+        self.assertIn("no home", result["log_error"])
+        second = self.run_job(lambda _command, on_output, **_kwargs: None, "succeeded")
+        self.manager.shutdown(timeout=5)
+        self.assertIsNotNone(second["log_path"])
 
     def test_successful_job_has_no_summary(self):
         result = self.run_job(lambda _command, on_output, **_kwargs: on_output("ok"),
