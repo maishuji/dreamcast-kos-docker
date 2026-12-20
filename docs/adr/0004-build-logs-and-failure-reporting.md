@@ -31,18 +31,24 @@ front end gets them.
    - Path: `$XDG_STATE_HOME/dcdocker/builds/<UTC timestamp>-<build type>-<image slug>.log`
      (default `~/.local/state/dcdocker/builds/`).
    - The job writes every line, untrimmed, as it arrives.
-   - Header: dcdocker version, build type, inputs, resolved image and command,
-     and source refs when known.
+   - Header: dcdocker version, build type, inputs, image and command as
+     planned when the build starts (a full image's command shows the
+     packaged-context placeholder), and the KOS source when known.
    - Footer: state, exit code, duration and the failure summary.
-   - Docker runs with `--progress=plain` so the log has the step structure.
+   - GUI jobs run Docker with `BUILDKIT_PROGRESS=plain` so the log has the
+     step structure. The legacy builder ignores the variable. The CLI keeps
+     Docker's default output.
 2. **Failure summary**, computed when a build fails and stored with the job:
    - the **exit code**
    - the **failing step**: the last BuildKit step header whose number matches
      an `#N ERROR` line, or else the last step header seen
-   - an **error excerpt**: lines matching `ERROR`, `error:`, `fatal:`,
+   - an **error excerpt**: lines matching `ERROR`, `error:`, `Error:`, `fatal:`,
      `make: *** `, and `failed to solve`, with 3 lines of context, at most 40
      lines; plus the last 20 lines of output when nothing matched
-   - a **headline**: the first matching error line, used in notifications
+   - a **headline** for notifications: the first error printed by the
+     failing BuildKit step, else that step's `ERROR` line, else the first
+     matching line. BuildKit's `#N <seconds>` prefix is ignored when matching,
+     and matching is case-sensitive so words like `strerror` don't count.
    
    The patterns only highlight lines. The exit code and the last lines are
    always included, so an unknown failure shape still produces a useful
@@ -51,9 +57,14 @@ front end gets them.
    - A small JSON-lines file, `builds/history.jsonl`, with one record per
      finished build: id, times, type, image, state, exit code, headline and
      log path.
-   - Written with an atomic append; corrupt lines are skipped when read.
+   - Each record is a single append; corrupt lines are skipped when read.
+   - Above 400 records the file is rewritten with the newest 200. The rewrite
+     is not atomic across processes, so a record another dcdocker process
+     appends during it can be lost.
 4. **Retention.** Keep the newest 50 logs and at most 200 MB. Prune when a
-   build starts, never deleting the log of the build being shown or run.
+   build starts. Never delete the logs of builds the current process still
+   holds, or any log modified in the last hour, which may belong to a build
+   in another dcdocker process.
 5. **No secrets in logs.** Build inputs contain no credentials today. The
    header records only the fields in the build spec, and a test makes sure that
    environment variables are not written.
@@ -63,8 +74,7 @@ front end gets them.
 - Every front end can show *Open log*, *Copy error* and a history list using
   the same data. The CLI can print the log path when a build fails.
 - Disk use is bounded and visible in one folder.
-- `--progress=plain` changes the CLI's live output from the interactive
-  BuildKit view to plain step lines. If that is unwanted, the CLI can keep its
-  default and only GUI jobs use plain mode.
+- Only GUI jobs switch to plain progress, so the CLI keeps Docker's
+  interactive BuildKit view.
 - The summary patterns need fixtures from real failures (toolchain compile,
   kos-ports fetch, apk), kept under `tests/fixtures/build-logs/`.
