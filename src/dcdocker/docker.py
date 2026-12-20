@@ -15,6 +15,14 @@ from dcdocker import processes
 BuildCancelled = processes.BuildCancelled
 
 
+class CommandFailed(click.ClickException):
+    """A build command exited with a non-zero code, kept in ``returncode``."""
+
+    def __init__(self, message, returncode):
+        super().__init__(message)
+        self.returncode = returncode
+
+
 def build_command(image, context, build_args, dockerfile=None):
     """Construct arguments without reading files or starting any processes."""
     command = ["docker", "build"]
@@ -37,9 +45,10 @@ def execute_build(command, description="Docker build"):
     try:
         subprocess.run(list(command), check=True, shell=False)
     except subprocess.CalledProcessError as error:
-        raise click.ClickException(
+        raise CommandFailed(
             f"{description} failed (exit code {error.returncode}). "
-            "See the Docker output above for details."
+            "See the Docker output above for details.",
+            error.returncode,
         ) from error
     except FileNotFoundError as error:
         raise click.ClickException(
@@ -48,10 +57,10 @@ def execute_build(command, description="Docker build"):
 
 
 def execute_build_streaming(command, on_output=None, cancel_event=None,
-                            description="Docker build"):
+                            description="Docker build", env=None):
     """Run Docker while forwarding output and honoring a cancellation event."""
     try:
-        return_code = processes.stream(command, on_output, cancel_event)
+        return_code = processes.stream(command, on_output, cancel_event, env=env)
     except FileNotFoundError as error:
         raise click.ClickException(
             "Docker is required to build the image. Install Docker and try again."
@@ -59,9 +68,10 @@ def execute_build_streaming(command, on_output=None, cancel_event=None,
     except OSError as error:
         raise click.ClickException(f"{description} could not run: {error}") from error
     if return_code != 0:
-        raise click.ClickException(
+        raise CommandFailed(
             f"{description} failed (exit code {return_code}). "
-            "See the Docker output above for details."
+            "See the Docker output above for details.",
+            return_code,
         )
 
 

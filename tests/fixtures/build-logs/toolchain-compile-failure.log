@@ -1,0 +1,24 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.10kB done
+#1 DONE 0.0s
+
+#5 [2/6] RUN apk add --no-cache build-base git
+#5 0.412 fetch https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/APKINDEX.tar.gz
+#5 DONE 6.1s
+
+#7 [4/6] RUN make -C /opt/toolchains/dc/kos/utils/kos-chain build
+#7 812.3 checking for strerror_r... yes
+#7 812.4 gcc -O2 -Werror=implicit-function-declaration -c gmp.c
+#7 901.7 ../../gcc/config/sh/sh.cc:1234:5: error: 'foo' was not declared in this scope
+#7 901.7  1234 |     foo (bar);
+#7 901.7       |     ^~~
+#7 901.9 make[2]: *** [Makefile:1150: sh.o] Error 1
+#7 902.0 make[1]: *** [Makefile:4512: all-gcc] Error 2
+#7 902.1 make: *** [Makefile:20: build-sh4-gcc-pass1] Error 2
+#7 ERROR: process "/bin/sh -c make -C /opt/toolchains/dc/kos/utils/kos-chain build" did not complete successfully: exit code: 2
+------
+ > [4/6] RUN make -C /opt/toolchains/dc/kos/utils/kos-chain build:
+------
+ERROR: failed to solve: process "/bin/sh -c make -C /opt/toolchains/dc/kos/utils/kos-chain build" did not complete successfully: exit code: 2

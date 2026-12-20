@@ -54,7 +54,7 @@ def _watch(process, reader, cancel_event, deadline):
     return None
 
 
-def stream(command, on_output=None, cancel_event=None, timeout=None):
+def stream(command, on_output=None, cancel_event=None, timeout=None, env=None):
     """Run ``command``, forward each output line, and return its exit code.
 
     Stdout and stderr are merged. The child runs in its own session so that
@@ -72,6 +72,8 @@ def stream(command, on_output=None, cancel_event=None, timeout=None):
     }
     if os.name != "nt":
         options["start_new_session"] = True
+    if env:
+        options["env"] = {**os.environ, **env}
     process = subprocess.Popen(  # pylint: disable=consider-using-with
         list(command), shell=False, **options
     )
