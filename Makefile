@@ -55,7 +55,13 @@ create-dev-env:
 # Build a relocatable environment containing the locked runtime dependencies
 # and a non-editable copy of dcdocker. Run it as your user before
 # `sudo make install` so root does not need uv.
-install-bundle: $(STAGE_STAMP)
+# The bundle is rebuilt when INSTALL_EXTRAS differs from the one it was built
+# with, so switching between the desktop and CLI-only bundles just works.
+install-bundle:
+	@if [ "$$(cat $(STAGE_DIR)/.extras 2>/dev/null)" != "$(INSTALL_EXTRAS)" ]; then \
+		rm -f $(STAGE_STAMP); \
+	fi
+	@$(MAKE) --no-print-directory $(STAGE_STAMP)
 
 $(STAGE_STAMP): $(PACKAGE_SOURCES)
 	rm -rf $(STAGE_VENV)
@@ -65,16 +71,16 @@ $(STAGE_STAMP): $(PACKAGE_SOURCES)
 		--no-dev --no-editable --compile-bytecode --no-managed-python \
 		--python $(INSTALL_PYTHON) $(INSTALL_EXTRAS)
 	$(STAGE_VENV)/bin/dcdocker --help > /dev/null
-	@if [ -x $(STAGE_VENV)/bin/dcdocker-desktop ] && [ -n "$(INSTALL_EXTRAS)" ]; then \
-		QT_QPA_PLATFORM=offscreen $(STAGE_VENV)/bin/dcdocker-desktop --check; \
-	fi
+	@case "$(INSTALL_EXTRAS)" in *desktop*) \
+		$(STAGE_VENV)/bin/dcdocker-desktop --check;; \
+	esac
 	echo "$(INSTALL_EXTRAS)" > $(STAGE_DIR)/.extras
 	touch $@
 
 # Never rebuild here: under sudo that would run uv as root and leave a
 # root-owned build/ directory behind.
 install:
-	@if ! $(MAKE) --no-print-directory -q install-bundle; then \
+	@if ! $(MAKE) --no-print-directory -q $(STAGE_STAMP); then \
 		echo "error: the install bundle is missing or out of date." >&2; \
 		echo "Run 'make install-bundle' as your user, then 'sudo make install'." >&2; \
 		exit 1; \
@@ -85,8 +91,7 @@ install:
 	chmod -R u+rwX,go+rX,go-w $(DESTDIR)$(APPDIR)
 	ln -sfn $(APPDIR)/bin/dcdocker $(DESTDIR)$(BINDIR)/dcdocker
 	@# The desktop launcher is installed only when the bundle has the desktop app.
-	@if [ -n "$$(cat $(STAGE_DIR)/.extras 2>/dev/null)" ] \
-			&& [ -x $(STAGE_VENV)/bin/dcdocker-desktop ]; then \
+	@case "$$(cat $(STAGE_DIR)/.extras 2>/dev/null)" in *desktop*) \
 		set -e; \
 		ln -sfn $(APPDIR)/bin/dcdocker-desktop $(DESTDIR)$(BINDIR)/dcdocker-desktop; \
 		install -d $(DESTDIR)$(DATADIR)/applications; \
@@ -95,12 +100,13 @@ install:
 		chmod 644 $(DESTDIR)$(DATADIR)/applications/dcdocker.desktop; \
 		install -Dm644 src/dcdocker/desktop/dcdocker.svg \
 			$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg; \
-		echo "Installed the dcdocker desktop app and its launcher."; \
-	else \
+		echo "Installed the dcdocker desktop app and its launcher.";; \
+	*) \
 		rm -f $(DESTDIR)$(BINDIR)/dcdocker-desktop \
-			$(DESTDIR)$(DATADIR)/applications/dcdocker.desktop; \
-		echo "Installed the dcdocker CLI only (bundle built without the desktop extra)."; \
-	fi
+			$(DESTDIR)$(DATADIR)/applications/dcdocker.desktop \
+			$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/dcdocker.svg; \
+		echo "Installed the dcdocker CLI only (bundle built without the desktop extra).";; \
+	esac
 	@if [ -z "$(DESTDIR)" ]; then \
 		update-desktop-database -q $(DATADIR)/applications 2>/dev/null || true; \
 		gtk-update-icon-cache -q -t $(DATADIR)/icons/hicolor 2>/dev/null || true; \

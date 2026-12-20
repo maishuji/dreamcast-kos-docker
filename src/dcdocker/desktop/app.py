@@ -197,7 +197,9 @@ def check_runtime():
     except ImportError as error:
         print(f"error: PySide6 cannot be imported: {error}", file=sys.stderr)
         return 1
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # Always offscreen: the check must work without a display, even when the
+    # user selected another platform (QT_QPA_PLATFORM=xcb on Wayland).
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
     application = QApplication.instance() or QApplication(["dcdocker-desktop", "--check"])
     print(f"Qt {qVersion()} loads ({application.platformName()} platform).")
     missing = missing_platform_libraries()
