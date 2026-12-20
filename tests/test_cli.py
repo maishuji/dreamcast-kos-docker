@@ -1,6 +1,8 @@
 """Installed command routing, aliases, and offline help contracts."""
 
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -178,6 +180,17 @@ class ResourceTests(unittest.TestCase):
                         )
                 self.assertFalse(Path(context).exists())
 
+
+
+class LazyGuiImportTests(unittest.TestCase):
+    """Non-GUI commands do not load the HTTP server modules."""
+    def test_cli_import_does_not_load_gui_server(self):
+        """Importing the CLI leaves dcdocker.gui.server unloaded."""
+        code = ("import sys; import dcdocker.cli; "
+                "print('dcdocker.gui.server' in sys.modules)")
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                                text=True, check=True)
+        self.assertEqual(result.stdout.strip(), "False")
 
 if __name__ == "__main__":
     unittest.main()

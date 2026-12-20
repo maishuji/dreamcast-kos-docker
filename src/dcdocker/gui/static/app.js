@@ -9,7 +9,12 @@ const previewButton = document.querySelector("#preview");
 const startButton = document.querySelector("#start-build");
 const cancelButton = document.querySelector("#cancel-build");
 const jobLog = document.querySelector("#job-log");
+const MAX_LOG_LINES = 2000;
+const MAX_POLL_FAILURES = 5;
 let currentJobId = null;
+let logLines = [];
+let nextLogLine = 0;
+let pollFailures = 0;
 
 function updateFields() {
   const fullImage = buildType.value === "kos-image";
@@ -126,8 +131,13 @@ async function preview(event) {
 async function pollJob() {
   if (!currentJobId) return;
   try {
-    const job = await api("/api/jobs/" + currentJobId);
-    jobLog.textContent = job.logs.join("\n");
+    const job = await api("/api/jobs/" + currentJobId + "?since=" + nextLogLine);
+    pollFailures = 0;
+    if (job.logs.length) {
+      logLines = logLines.concat(job.logs).slice(-MAX_LOG_LINES);
+      jobLog.textContent = logLines.join("\n");
+    }
+    nextLogLine = job.log_end;
     jobLog.hidden = false;
     if (["succeeded", "failed", "cancelled"].includes(job.state)) {
       startButton.disabled = false;
@@ -144,7 +154,13 @@ async function pollJob() {
     setStatus(job.state === "cancelling" ? "Cancelling build..." : "Build running...");
     window.setTimeout(pollJob, 500);
   } catch (error) {
-    setStatus(error.message, true);
+    pollFailures += 1;
+    if (pollFailures > MAX_POLL_FAILURES) {
+      setStatus(error.message + " Check that dcdocker gui is still running.", true);
+      return;
+    }
+    setStatus("Lost contact with the GUI server; retrying...", true);
+    window.setTimeout(pollJob, 500 * 2 ** pollFailures);
   }
 }
 
@@ -158,6 +174,10 @@ async function startBuild() {
       body: JSON.stringify(formPayload()),
     });
     currentJobId = job.job_id;
+    logLines = [];
+    nextLogLine = 0;
+    pollFailures = 0;
+    jobLog.textContent = "";
     await pollJob();
   } catch (error) {
     startButton.disabled = false;

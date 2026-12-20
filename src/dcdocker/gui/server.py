@@ -7,7 +7,7 @@ import json
 import secrets
 import signal
 import socket
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 from dcdocker import service
@@ -62,7 +62,8 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
             return self._api(lambda: routes.snapshot_query(source, request.query))
         if request.path.startswith("/api/jobs/"):
             job_id = unquote(request.path.removeprefix("/api/jobs/"))
-            return self._api(lambda: self.server.job_manager.get(job_id))
+            return self._api(lambda: self.server.job_manager.get(
+                job_id, _log_offset(request.query)))
         return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def do_POST(self):  # pylint: disable=invalid-name,too-many-return-statements
@@ -150,6 +151,20 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # pylint: disable=redefined-builtin,unused-argument
         """Keep request logs out of the build output stream."""
         return
+
+
+def _log_offset(query):
+    """Parse the optional ``since`` log-line number of a job request."""
+    values = parse_qs(query).get("since")
+    if not values:
+        return None
+    try:
+        since = int(values[-1])
+    except ValueError as error:
+        raise service.ServiceInputError("since must be a non-negative integer") from error
+    if since < 0:
+        raise service.ServiceInputError("since must be a non-negative integer")
+    return since
 
 
 class GuiServer(ThreadingHTTPServer):

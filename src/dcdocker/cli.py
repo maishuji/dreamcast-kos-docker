@@ -7,7 +7,6 @@ import click
 from click.shell_completion import CompletionItem
 
 from dcdocker import builds, defaults, docker, sources, validation
-from dcdocker.gui import server as gui_server
 
 
 class ProfilePrefixType(click.ParamType):
@@ -323,6 +322,8 @@ def main():
 def gui(host, port, no_browser):
     """Open the local browser interface for dcdocker."""
     try:
+        # Imported here so other commands do not load the HTTP server.
+        from dcdocker.gui import server as gui_server  # pylint: disable=import-outside-toplevel
         gui_server.serve(host, port, open_browser=not no_browser)
     except ValueError as error:
         raise click.UsageError(str(error)) from error
