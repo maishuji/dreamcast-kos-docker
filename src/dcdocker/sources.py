@@ -116,6 +116,35 @@ def fetch_ref_names(url, source, key="name", prefix=""):
 SNAPSHOT_TAG = re.compile(r"[0-9]{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)([0-9]{2})")
 
 
+MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+          "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
+
+def snapshot_date(ref):
+    """Return ``(year, month, day)`` for a DDMMMYY ref (``release/`` allowed), else None."""
+    name = ref.removeprefix("release/")
+    if not SNAPSHOT_TAG.fullmatch(name):
+        return None
+    return 2000 + int(name[5:7]), MONTHS.index(name[2:5]) + 1, int(name[:2])
+
+
+def newest_first(entries):
+    """Order ``(kind, ref)`` entries: master, then dated refs newest first, then the rest.
+
+    Upstream APIs return tags alphabetically (``27JUL24`` before ``26JAN25``),
+    which is meaningless for DDMMMYY dates.
+    """
+    def key(entry):
+        ref = entry[1]
+        if ref == "master":
+            return (0, ())
+        date = snapshot_date(ref)
+        if date is not None:
+            return (1, tuple(-part for part in date))
+        return (2, (ref,))
+    return sorted(entries, key=key)
+
+
 def snapshot_years(tags):
     """Discover snapshot years (20YY) without confusing arbitrary tag suffixes for dates."""
     return sorted({"20" + match[1] for tag in tags
@@ -278,12 +307,12 @@ def fetch_snapshot_entries(source, year=None, *, use_cache=False, refresh=False)
         raise click.UsageError(f"Unsupported snapshot source: {source}")
     values = _catalog(key, fetcher, refresh) if use_cache else fetcher()
     if source == "gldc":
-        return [("branch", branch) for branch in values]
+        return newest_first([("branch", branch) for branch in values])
 
     snapshot_tags = [tag for tag in values if SNAPSHOT_TAG.fullmatch(tag)]
     if year is not None:
         snapshot_tags = filter_tags_by_year(snapshot_tags, str(year))
-    return [("tag", tag) for tag in snapshot_tags] + [("branch", "master")]
+    return newest_first([("tag", tag) for tag in snapshot_tags] + [("branch", "master")])
 
 
 def cached_snapshot_entries(source, year=None):
@@ -302,11 +331,11 @@ def cached_snapshot_entries(source, year=None):
     if values is None:
         return []
     if source == "gldc":
-        return [("branch", branch) for branch in values]
+        return newest_first([("branch", branch) for branch in values])
     snapshot_tags = [tag for tag in values if SNAPSHOT_TAG.fullmatch(tag)]
     if year is not None:
         snapshot_tags = filter_tags_by_year(snapshot_tags, str(year))
-    return [("tag", tag) for tag in snapshot_tags] + [("branch", "master")]
+    return newest_first([("tag", tag) for tag in snapshot_tags] + [("branch", "master")])
 
 
 def list_toolchain_profiles(source_path):
