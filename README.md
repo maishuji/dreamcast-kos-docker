@@ -323,12 +323,12 @@ Explicit refs bypass their discovery requests. Execution may still need network 
 
 Enter the **number** beside each choice when prompted:
 
-1. **KOS:** the command fetches available tags, then offers their snapshot years (newest first) and `master (branch)`. Choose a year and snapshot tag, or explicitly select the moving `master` branch.
+1. **KOS:** the command fetches available tags, then offers `master (branch)` followed by their snapshot years (newest first). Choose the moving `master` branch, or a year and then a snapshot tag; tags are listed newest first.
 2. **kos-ports:** choose a discovered year and snapshot tag, or `master (branch)`, in the same way. This step is skipped when `--kos-ports-branch` is supplied.
 3. **GLdc:** choose one of the fetched `release/` branches or `master`.
 4. **Confirmation:** review the selected versions and the printed Docker command. Enter `1` for **Yes** to build or `2` for **No** to cancel. Cancellation exits with status 1.
 
-The snapshot menus use the forks configured in [`src/dcdocker/defaults.py`](src/dcdocker/defaults.py): `maishuji/KallistiOS`, `maishuji/kos-ports`, and `quentin.cartier.dev/GLdc`. Years come from uppercase `DDMONYY` tags, interpreting `YY` as 2000–2099; unrelated tag names do not create year choices. An empty tag catalog offers only the explicit `master (branch)` choice. GLdc lists only discovered `release/` and `master` branches. `master` selects the repository's moving branch, so later builds can use different source revisions.
+The snapshot menus use the forks configured in [`src/dcdocker/defaults.py`](src/dcdocker/defaults.py): `maishuji/KallistiOS`, `maishuji/kos-ports`, and `quentin.cartier.dev/GLdc`. Years come from uppercase `DDMONYY` tags, interpreting `YY` as 2000–2099; unrelated tag names do not create year choices. An empty tag catalog offers only the explicit `master (branch)` choice. GLdc lists only discovered `master` and `release/` branches, `master` first and then the newest release. The GUIs and `dcdocker list snapshots` use the same order. `master` selects the repository's moving branch, so later builds can use different source revisions.
 
 On a terminal, only omitted refs are prompted for. Without a terminal, all three refs are required, plus `--non-interactive` or `--yes` to execute. `--yes` skips confirmation but does not choose missing refs. Dry-run always requires explicit refs and performs no source discovery or external execution, even on a terminal.
 

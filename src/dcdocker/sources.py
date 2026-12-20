@@ -145,6 +145,11 @@ def newest_first(entries):
     return sorted(entries, key=key)
 
 
+def newest_refs(refs):
+    """Order plain ref names like :func:`newest_first` (for numbered menus)."""
+    return [ref for _, ref in newest_first([("", ref) for ref in refs])]
+
+
 def snapshot_years(tags):
     """Discover snapshot years (20YY) without confusing arbitrary tag suffixes for dates."""
     return sorted({"20" + match[1] for tag in tags

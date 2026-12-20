@@ -82,6 +82,21 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(sources.snapshot_date("09DEC24"), (2024, 12, 9))
         self.assertIsNone(sources.snapshot_date("9DEC24"))
 
+    def test_cached_entries_use_the_same_order(self):
+        """Shell completion reads the cache; it must match the live order."""
+        with patch.object(sources, "_read_cached_catalog",
+                          return_value=["01JAN24", "05MAR26", "feature"]):
+            self.assertEqual(sources.cached_snapshot_entries("kos-ports"),
+                             [("branch", "master"), ("tag", "05MAR26"), ("tag", "01JAN24")])
+        with patch.object(sources, "_read_cached_catalog",
+                          return_value=["release/01JAN24", "release/05MAR26"]):
+            self.assertEqual(sources.cached_snapshot_entries("gldc"),
+                             [("branch", "release/05MAR26"), ("branch", "release/01JAN24")])
+
+    def test_newest_refs_orders_plain_menu_choices(self):
+        self.assertEqual(sources.newest_refs(["17AUG25", "master", "23FEB25", "26JAN25"]),
+                         ["master", "17AUG25", "23FEB25", "26JAN25"])
+
     def test_snapshot_entries_keep_gldc_release_branches(self):
         with patch.object(sources, "fetch_release_branches_gldc",
                           return_value=["release/01JAN24", "master"]):
@@ -195,10 +210,10 @@ class DiscoveryTests(unittest.TestCase):
                 sources.requests, "get", side_effect=pages) as get, patch(
                     "dcdocker.docker.execute_build") as build:
             result = CliRunner().invoke(cli.main, ["build", "kos-image", "-u", "test"],
-                                        input="1\n1\n1\n1\n1\n1\n")
+                                        input="2\n1\n2\n1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(get.call_count, 3)
-        self.assertIn("1. 2027\n2. 2024\n3. master (branch)", result.output)
+        self.assertIn("1. master (branch)\n2. 2027\n3. 2024", result.output)
         self.assertIn("KOS snapshot tag", result.output)
         self.assertIn("release branch for GLdc", result.output)
         self.assertIn("snapshot_kos=02FEB27", build.call_args.args[0])
