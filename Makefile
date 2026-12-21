@@ -67,9 +67,18 @@ $(STAGE_STAMP): $(PACKAGE_SOURCES)
 	rm -rf $(STAGE_VENV)
 	$(UV) venv --quiet --relocatable --no-managed-python \
 		--python $(INSTALL_PYTHON) $(STAGE_VENV)
+	@# --reinstall-package: uv caches the wheel it builds from this project and
+	@# only invalidates it when pyproject.toml changes, so edits under src/
+	@# would otherwise be silently dropped from the bundle.
 	UV_PROJECT_ENVIRONMENT=$(abspath $(STAGE_VENV)) $(UV) sync --quiet --locked \
 		--no-dev --no-editable --compile-bytecode --no-managed-python \
+		--reinstall-package dreamcast-kos-docker \
 		--python $(INSTALL_PYTHON) $(INSTALL_EXTRAS)
+	@if ! diff -rq -x __pycache__ src/dcdocker \
+			$(STAGE_VENV)/lib/python3*/site-packages/dcdocker > /dev/null; then \
+		echo "error: the bundled dcdocker does not match src/dcdocker." >&2; \
+		exit 1; \
+	fi
 	$(STAGE_VENV)/bin/dcdocker --help > /dev/null
 	@case "$(INSTALL_EXTRAS)" in *desktop*) \
 		$(STAGE_VENV)/bin/dcdocker-desktop --check;; \
