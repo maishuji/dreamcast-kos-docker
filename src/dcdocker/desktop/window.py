@@ -313,7 +313,10 @@ class MainWindow(QMainWindow):
 
     def set_status(self, message, error=False, success=False):
         """Show a status message; the theme colours errors and successes."""
-        self.status.setText(message)
+        # One line keeps the status bar height fixed; errors with stderr can
+        # span several lines, so the full text stays in the tooltip.
+        lines = message.splitlines() or [""]
+        self.status.setText(lines[0] + (" …" if len(lines) > 1 else ""))
         self.status.setToolTip(message)
         self._status_severity = "error" if error else "success" if success else ""
         self.status.setProperty("severity", self._status_severity)
@@ -349,9 +352,9 @@ class MainWindow(QMainWindow):
                 self._set_busy(-1)
 
         def deliver(callback, value):
+            finish()  # Always, so the busy count stays balanced.
             if self._closed:  # The user closed the window; drop late results.
                 return
-            finish()
             callback(value)
 
         signals.done.connect(lambda result: deliver(on_done, result))
@@ -592,6 +595,7 @@ class MainWindow(QMainWindow):
         if self._confirm_box is not None:  # A signal arrived during the dialog.
             self._confirm_box.reject()
         self.centralWidget().setEnabled(False)
+        self.menuBar().setEnabled(False)  # No F5 or theme changes while stopping.
         self.set_status("Stopping the build before quitting…")
         self.setWindowTitle("dcdocker — stopping build")
         self.run_task(self.session.shutdown, self._shutdown_done,

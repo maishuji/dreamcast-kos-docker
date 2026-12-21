@@ -203,6 +203,9 @@ class ThemeWindowTests(unittest.TestCase):
         self.assertEqual(window.status.property("severity"), "success")
         window.set_status("plain")
         self.assertEqual(window.status.property("severity"), "")
+        window.set_status("fatal: clone failed\nstderr line 2", error=True)
+        self.assertEqual(window.status.text(), "fatal: clone failed …")
+        self.assertIn("stderr line 2", window.status.toolTip())
         self.assertIs(window.status.parent(), window.statusBar())
 
     def test_menu_shortcuts(self):

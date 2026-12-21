@@ -405,6 +405,7 @@ class BuildWindowTests(unittest.TestCase):
         window.start_build()
         with patch.object(window, "confirm_quit") as confirm:
             window.request_quit(confirm=False)
+            self.assertFalse(window.menuBar().isEnabled())  # No F5 while stopping.
             self.assertTrue(wait_until(lambda: not window.isVisible()))
         confirm.assert_not_called()
         self.assertEqual(fake.shutdown_calls, 1)

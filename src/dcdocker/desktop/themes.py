@@ -1,7 +1,8 @@
 """Desktop themes as plain data (ADR-0005); no Qt import, tested without a display.
 
-*System* keeps the platform style and palette. The other themes use the
-Fusion style with the palette below and a short style sheet for accents.
+Every theme uses Qt's Fusion style. *System* keeps the desktop palette
+recorded at startup; the others use the palettes below. A short style sheet
+adds the accents a palette cannot express.
 """
 
 from dataclasses import dataclass
