@@ -151,6 +151,21 @@ build logs, and cancellation. Discovery and preview do not start Docker; Build
 starts one local job at a time. Closing the window during a build asks whether
 to cancel it, and quitting waits for Docker to stop.
 
+After **Discover**, the list of choices opens: `master` first, then snapshots
+newest first. The status bar at the bottom shows progress, the elapsed time of
+a running build, and errors; hover over a long message to read all of it. The
+**Build log** tab title shows whether the last build is running (`•`),
+succeeded (`✓`) or failed (`✕`).
+
+| Shortcut | Action |
+| --- | --- |
+| F5 | Preview the build plan |
+| Ctrl+B | Start the build |
+| Ctrl+Q | Quit (asks first if a build is running) |
+
+**Build ▸ Open build logs folder** opens the logs in the file manager, and
+**Help ▸ About dcdocker** shows the version and file locations.
+
 When a build finishes, fails, or is cancelled, the app shows a desktop
 notification. A failed build opens a failure panel with the first error, the
 failing build step, the exit code, and buttons to open the full log, copy the
@@ -167,7 +182,17 @@ Files live under `$XDG_STATE_HOME/dcdocker/` (default
 - `builds/history.jsonl`: one record per finished build.
 - `desktop.log`: app diagnostics, useful when reporting a bug.
 
-Form values are saved in `$XDG_CONFIG_HOME/dcdocker/desktop.json` (default
+#### Themes
+
+Choose **View ▸ Theme**: *System* (the desktop's colours, the default),
+*Light*, *Dark* or *Cherry*. The change applies at once and is remembered.
+
+| Dark | Cherry |
+| --- | --- |
+| ![Desktop app in the Dark theme](docs/images/desktop-theme-dark.png) | ![Desktop app in the Cherry theme](docs/images/desktop-theme-cherry.png) |
+
+Form values, the theme, and the window size and layout are saved in
+`$XDG_CONFIG_HOME/dcdocker/desktop.json` (default
 `~/.config/dcdocker/desktop.json`). Keep the CLI for scripts and other
 unattended automation.
 

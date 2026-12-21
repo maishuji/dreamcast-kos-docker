@@ -136,6 +136,14 @@ def format_duration(seconds):
     return f"{seconds} s"
 
 
+def format_elapsed(seconds):
+    """Return a running clock: ``m:ss``, or ``h:mm:ss`` after an hour (PRD U3)."""
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
 def diagnostics_path():
     """Return ``$XDG_STATE_HOME/dcdocker/desktop.log`` (default ``~/.local/state``)."""
     state = os.environ.get("XDG_STATE_HOME", "")

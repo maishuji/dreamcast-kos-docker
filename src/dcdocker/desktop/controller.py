@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from dcdocker import defaults, service
+from dcdocker.desktop import themes
 
 
 TOOLCHAIN = "dc-chain"
@@ -105,14 +106,19 @@ def config_path():
     return Path(config) / "dcdocker" / "desktop.json"
 
 
-def load_settings(path=None):
-    """Return the saved form, or defaults when missing or unreadable (F12)."""
-    path = config_path() if path is None else Path(path)
+def _read_settings(path):
+    """Return the settings file as a dict; {} when missing or unreadable."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return FormState()
-    form = data.get("form") if isinstance(data, dict) else None
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_settings(path=None):
+    """Return the saved form, or defaults when missing or unreadable (F12)."""
+    path = config_path() if path is None else Path(path)
+    form = _read_settings(path).get("form")
     if not isinstance(form, dict):
         return FormState()
     state = FormState()
@@ -125,10 +131,50 @@ def load_settings(path=None):
     return state
 
 
-def save_settings(state, path=None):
-    """Save the form atomically; return False when the file cannot be written."""
+@dataclass(frozen=True)
+class Preferences:
+    """Theme and window state saved next to the form (PRD T2, U6)."""
+
+    theme: str = themes.SYSTEM
+    geometry: str = ""
+    splitter: tuple = ()
+
+
+def _splitter_sizes(value):
+    if (isinstance(value, list) and len(value) == 2
+            and all(isinstance(size, int) and not isinstance(size, bool)
+                    and 0 <= size < 100_000 for size in value)):
+        return tuple(value)
+    return ()
+
+
+def load_preferences(path=None):
+    """Return saved preferences; invalid values fall back to defaults."""
     path = config_path() if path is None else Path(path)
-    data = {"version": SETTINGS_VERSION, "form": asdict(state)}
+    data = _read_settings(path)
+    window = data.get("window") if isinstance(data.get("window"), dict) else {}
+    geometry = window.get("geometry")
+    return Preferences(
+        theme=themes.normalize(data.get("theme")),
+        geometry=geometry if isinstance(geometry, str) else "",
+        splitter=_splitter_sizes(window.get("splitter")),
+    )
+
+
+def save_settings(state, path=None, preferences=None):
+    """Save the form (and preferences, if given) atomically.
+
+    Other top-level keys already in the file are kept, so saving the form
+    never drops the theme or window state. Returns False when the file cannot
+    be written.
+    """
+    path = config_path() if path is None else Path(path)
+    data = _read_settings(path)
+    data.update({"version": SETTINGS_VERSION, "form": asdict(state)})
+    if preferences is not None:
+        data["theme"] = themes.normalize(preferences.theme)
+        data["window"] = {"geometry": preferences.geometry,
+                          "splitter": list(preferences.splitter)}
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
