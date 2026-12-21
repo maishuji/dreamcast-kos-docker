@@ -5,7 +5,9 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt, Signal
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFontDatabase, QGuiApplication, QPainter, QPalette,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -66,10 +68,11 @@ class FailurePanel(QFrame):
     def __init__(self):
         super().__init__()
         self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet("FailurePanel { border: 1px solid #c62828; border-radius: 4px; }")
+        # Colours come from the theme's application style sheet (ADR-0005).
+        self.setObjectName("failurePanel")
         self.snapshot = None
         self.headline = QLabel(wordWrap=True)
-        self.headline.setStyleSheet("color: #c62828; font-weight: bold;")
+        self.headline.setObjectName("failureHeadline")
         self.headline.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.details = QLabel(wordWrap=True)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -166,10 +169,13 @@ class HistoryTable(QTableWidget):
     """Finished builds, newest first; double-click opens the log (PRD F11)."""
 
     COLUMNS = ("Finished", "Type", "Image", "Result", "Duration")
+    EMPTY_HINT = "No builds yet. Finished builds appear here."
     log_requested = Signal(str)
 
     def __init__(self):
         super().__init__(0, len(self.COLUMNS))
+        self.error_color = "#b42318"
+        self._records = []
         self.setHorizontalHeaderLabels(self.COLUMNS)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -180,18 +186,34 @@ class HistoryTable(QTableWidget):
         self.setToolTip("Double-click a build to open its log.")
         self.cellDoubleClicked.connect(self._open)
 
+    def set_error_color(self, color):
+        """Use the theme's error colour for failed builds (PRD T4)."""
+        self.error_color = color
+        self.set_records(self._records)
+
     def set_records(self, records):
         """Show history records (newest first)."""
-        rows = [history_row(record) for record in records if isinstance(record, dict)]
+        self._records = list(records)
+        rows = [history_row(record) for record in self._records if isinstance(record, dict)]
         self.setRowCount(len(rows))
         for row, data in enumerate(rows):
             for column, value in enumerate(data["values"]):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, data["log_path"])
                 if column == 3 and data["failed"]:
-                    item.setForeground(Qt.GlobalColor.red)
+                    item.setForeground(QColor(self.error_color))
                     item.setToolTip(data["headline"])
                 self.setItem(row, column, item)
+
+    def paintEvent(self, event):  # pylint: disable=invalid-name
+        """Draw a hint over the empty table (PRD U7)."""
+        super().paintEvent(event)
+        if self.rowCount():
+            return
+        painter = QPainter(self.viewport())
+        painter.setPen(self.palette().color(QPalette.ColorRole.PlaceholderText))
+        painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, self.EMPTY_HINT)
+        painter.end()
 
     def _open(self, row, _column):
         item = self.item(row, 0)

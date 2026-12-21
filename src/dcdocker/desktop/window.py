@@ -1,19 +1,26 @@
 """Qt main window: displays the controller's state and forwards user actions."""
 
 import threading
+import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup, QFontDatabase, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
-    QSplitter, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QScrollArea, QSizePolicy, QSplitter, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from dcdocker import jobs, service
-from dcdocker.desktop import controller, panels, session
+from dcdocker import buildlog, jobs, service
+from dcdocker.desktop import appearance, controller, panels, session, themes
 
 POLL_INTERVAL_MS = 500
+LOG_TAB_TITLES = {
+    "idle": "Build log",
+    "running": "Build log • running",
+    "succeeded": "Build log ✓",
+    "failed": "Build log ✕",
+}
 
 
 def error_message(error):
@@ -47,7 +54,8 @@ def _run_task(function, signals):
         pass
 
 
-class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods
+class MainWindow(QMainWindow):
     """Build form, discovery, preview, builds and history (PRD F1-F12)."""
 
     def __init__(self, settings_path=None, build_session=None):
@@ -75,13 +83,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.discover_ref_buttons = {
             source: QPushButton("Discover") for source, _ in controller.SNAPSHOT_SOURCES}
         self.base_image = QLineEdit(placeholderText="Optional: default published toolchain")
-        self.preview_button = QPushButton("Preview build plan")
-        self.preview_button.setDefault(True)
-        self.build_button = QPushButton("Build")
-        self.cancel_button = QPushButton("Cancel build")
-        self.cancel_button.hide()
-        self.status = QLabel(wordWrap=True)
-        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._busy = 0
+        self._build_started = None
+        self._status_severity = ""
+        self._create_action_widgets()
         self.plan = QPlainTextEdit(readOnly=True)
         self.plan.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.plan.setPlaceholderText("Preview a build plan to see the image and Docker command.")
@@ -94,12 +99,40 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.poll_timer = QTimer(self, interval=POLL_INTERVAL_MS)
         self.tray = self._create_tray()
         self.notifier = self._tray_notify
+        self.appearance = appearance.Appearance()
+        self.accents = None
+        self.theme_actions = {}
 
         self._layout()
+        self._menus()
         self._connect()
         self.set_state(controller.load_settings(settings_path))
+        preferences = controller.load_preferences(settings_path)
+        self.apply_theme(preferences.theme, save=False)
+        self._restore_window(preferences)
         self.set_status("Fill in the build inputs, then preview the plan.")
         self.refresh_history()
+
+    def _create_action_widgets(self):
+        """Action buttons (PRD U2) and status bar widgets (PRD U3)."""
+        self.preview_button = QPushButton("Preview plan")
+        self.preview_button.setToolTip("Show the image and Docker command without building (F5).")
+        self.build_button = QPushButton("Build")
+        self.build_button.setObjectName("primary")  # Accent style (PRD U2).
+        self.build_button.setToolTip("Start the Docker build (Ctrl+B).")
+        self.cancel_button = QPushButton("Cancel build")
+        self.cancel_button.setObjectName("danger")
+        self.cancel_button.hide()
+        # One line in the status bar: a long error must not widen the window or
+        # grow the bar; the full text stays available as a tooltip.
+        self.status = QLabel()
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.busy_bar = QProgressBar(maximumWidth=120, maximumHeight=14, textVisible=False)
+        self.busy_bar.setRange(0, 0)  # Indeterminate.
+        self.busy_bar.hide()
+        self.elapsed = QLabel()
+        self.elapsed.hide()
 
     @staticmethod
     def _editable_combo():
@@ -145,9 +178,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         column = QVBoxLayout(form)
         column.addWidget(build)
         column.addWidget(inputs)
-        column.addWidget(self.preview_button)
-        column.addWidget(self._row(self.build_button, self.cancel_button))
-        column.addWidget(self.status)
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        for button in (self.cancel_button, self.preview_button, self.build_button):
+            actions.addWidget(button)
+        column.addLayout(actions)
         column.addStretch(1)
         scroll = QScrollArea(widgetResizable=True)
         scroll.setWidget(form)
@@ -156,12 +191,51 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         scroll.setMinimumWidth(form.sizeHint().width()
                                + scroll.verticalScrollBar().sizeHint().width() + 4)
 
-        splitter = QSplitter()
-        splitter.addWidget(scroll)
-        splitter.addWidget(self.tabs)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([430, 670])
-        self.setCentralWidget(splitter)
+        self.splitter = QSplitter()
+        self.splitter.addWidget(scroll)
+        self.splitter.addWidget(self.tabs)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([430, 670])
+        self.setCentralWidget(self.splitter)
+
+        status_bar = self.statusBar()
+        status_bar.addWidget(self.status, 1)
+        status_bar.addPermanentWidget(self.elapsed)
+        status_bar.addPermanentWidget(self.busy_bar)
+
+    def _action(self, menu, text, slot, shortcut=None):
+        action = QAction(text, self)
+        if shortcut is not None:
+            action.setShortcut(QKeySequence(shortcut))
+        action.triggered.connect(lambda _checked=False: slot())
+        menu.addAction(action)
+        return action
+
+    def _menus(self):
+        """Build, View and Help menus with shortcuts (PRD U1, T1)."""
+        menu_bar = self.menuBar()
+        build = menu_bar.addMenu("&Build")
+        self.preview_action = self._action(build, "&Preview plan", self.preview, "F5")
+        self.build_action = self._action(build, "&Build", self.start_build, "Ctrl+B")
+        self.cancel_action = self._action(build, "&Cancel build", self.cancel_build)
+        self.cancel_action.setEnabled(False)
+        build.addSeparator()
+        self._action(build, "Open build &logs folder", self.open_logs_folder)
+        build.addSeparator()
+        self._action(build, "&Quit", self.request_quit, QKeySequence.StandardKey.Quit)
+
+        view = menu_bar.addMenu("&View")
+        theme_menu = view.addMenu("&Theme")
+        group = QActionGroup(self, exclusive=True)
+        for name, label in themes.CHOICES:
+            action = QAction(label, self, checkable=True)
+            action.triggered.connect(lambda _checked=False, n=name: self.apply_theme(n))
+            group.addAction(action)
+            theme_menu.addAction(action)
+            self.theme_actions[name] = action
+
+        help_menu = menu_bar.addMenu("&Help")
+        self._action(help_menu, "&About dcdocker", self.show_about)
 
     def _connect(self):
         self.build_type.currentIndexChanged.connect(self._update_visibility)
@@ -204,15 +278,53 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.base_image.setText(state.base_image)
         self._update_visibility()
 
-    def save_settings(self):
-        """Remember the form for the next session."""
-        return controller.save_settings(self.state(), self.settings_path)
+    def preferences(self):
+        """Return the theme and window state to save (PRD T2, U6)."""
+        return controller.Preferences(
+            theme=self.appearance.name,
+            geometry=bytes(self.saveGeometry().toBase64()).decode("ascii"),
+            splitter=tuple(self.splitter.sizes()),
+        )
 
-    def set_status(self, message, error=False):
-        """Show a status line; errors are highlighted."""
+    def save_settings(self):
+        """Remember the form, theme and window state for the next session."""
+        return controller.save_settings(self.state(), self.settings_path, self.preferences())
+
+    def _restore_window(self, preferences):
+        if preferences.geometry:
+            self.restoreGeometry(QByteArray.fromBase64(preferences.geometry.encode("ascii")))
+        if preferences.splitter and all(preferences.splitter):
+            self.splitter.setSizes(list(preferences.splitter))
+
+    def apply_theme(self, name, save=True):
+        """Switch the theme at once and remember it (PRD T1, T2, T4)."""
+        self.accents = self.appearance.apply(name)
+        for theme_name, action in self.theme_actions.items():
+            action.setChecked(theme_name == self.appearance.name)
+        self.history.set_error_color(self.accents.error)
+        self._repolish(self.status)
+        if save:
+            self.save_settings()
+
+    @staticmethod
+    def _repolish(widget):
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def set_status(self, message, error=False, success=False):
+        """Show a status message; the theme colours errors and successes."""
         self.status.setText(message)
-        self.status.setStyleSheet("color: palette(highlight);" if not error
-                                  else "color: #c62828; font-weight: bold;")
+        self.status.setToolTip(message)
+        self._status_severity = "error" if error else "success" if success else ""
+        self.status.setProperty("severity", self._status_severity)
+        self._repolish(self.status)
+
+    def _set_busy(self, delta):
+        self._busy = max(0, self._busy + delta)
+        self.busy_bar.setVisible(self._busy > 0)
+
+    def _set_log_tab(self, state):
+        self.tabs.setTabText(self.tabs.indexOf(self.build_panel), LOG_TAB_TITLES[state])
 
     def _update_visibility(self):
         visible = controller.visible_fields(self.build_type.currentData())
@@ -234,6 +346,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             signals.deleteLater()
             if button is not None:
                 button.setEnabled(True)
+                self._set_busy(-1)
 
         def deliver(callback, value):
             if self._closed:  # The user closed the window; drop late results.
@@ -245,6 +358,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         signals.failed.connect(lambda message: deliver(on_failed, message))
         if button is not None:
             button.setEnabled(False)
+            self._set_busy(1)
         threading.Thread(target=_run_task, args=(function, signals), daemon=True).start()
 
     def discover_profiles(self):
@@ -255,6 +369,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         def done(names):
             self._fill(self.profile, [(name, name) for name in names])
             self.set_status(f"Found {len(names)} profiles. Choose one or type a value.")
+            self._open_choices(self.profile)
 
         self.run_task(lambda: controller.discover_profiles(state), done,
                       lambda message: self.set_status(message, error=True),
@@ -266,11 +381,17 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
         def done(choices):
             self._fill(self.refs[source], choices)
-            self.set_status(f"Found {len(choices)} {source} refs.")
+            self.set_status(f"Found {len(choices)} {source} refs. Newest first.")
+            self._open_choices(self.refs[source])
 
         self.run_task(lambda: controller.discover_refs(source), done,
                       lambda message: self.set_status(message, error=True),
                       self.discover_ref_buttons[source])
+
+    def _open_choices(self, combo):
+        """Open a freshly filled list, unless the user moved on (PRD U5)."""
+        if combo.count() and combo.isEnabled() and combo.isVisible() and self.isActiveWindow():
+            combo.showPopup()
 
     @staticmethod
     def _fill(combo, choices):
@@ -321,9 +442,16 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
     def cancel_build(self):
         """Ask the running build to stop."""
+        if not self.session.active:
+            return
         self.session.cancel()
         self.cancel_button.setEnabled(False)
+        self.cancel_action.setEnabled(False)
         self.set_status("Cancelling build…")
+
+    def _update_elapsed(self):
+        if self._build_started is not None:
+            self.elapsed.setText(session.format_elapsed(time.monotonic() - self._build_started))
 
     def poll_build(self):
         """Show new output; finish up when the build ends."""
@@ -331,6 +459,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         if update is None:
             self.poll_timer.stop()
             return
+        self._update_elapsed()
         self.build_panel.append(update.lines, update.skipped)
         if update.finished:
             self.poll_timer.stop()
@@ -339,19 +468,33 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
     def _set_building(self, building, image=None):
         self.build_button.setEnabled(not building)
+        self.build_action.setEnabled(not building)
         self.cancel_button.setVisible(building)
         self.cancel_button.setEnabled(building)
+        self.cancel_action.setEnabled(building)
+        if building:
+            self._build_started = time.monotonic()
+            self.elapsed.setText(session.format_elapsed(0))
+            self._set_log_tab("running")
+        self.elapsed.setVisible(building)
+        self._set_busy(1 if building else -1)
         self.setWindowTitle(f"dcdocker — building {image}" if building else "dcdocker")
         if self.tray is not None:
             self.tray.setToolTip(f"dcdocker: building {image}" if building else "dcdocker")
 
     def _build_finished(self, snapshot):
         title, body, failed = session.notification(snapshot)
+        took = session.format_duration(time.monotonic() - self._build_started) \
+            if self._build_started is not None else ""
+        self._build_started = None
+        succeeded = snapshot.get("state") == "succeeded"
+        self._set_log_tab("succeeded" if succeeded else "failed")
         if failed:
             self.build_panel.failure.show_failure(snapshot)
             self.set_status(f"{title}: {body.splitlines()[-1]}", error=True)
         else:
-            self.set_status(f"{title}: {snapshot['image']}")
+            suffix = f" in {took}" if succeeded and took else ""
+            self.set_status(f"{title}: {snapshot['image']}{suffix}", success=succeeded)
         self.refresh_history()
         if not self.isActiveWindow() and not self._shutting_down:
             self.notifier(title, body, failed)
@@ -361,6 +504,32 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def refresh_history(self):
         """Reload the build history."""
         self.history.set_records(self.session.history())
+
+    def logs_folder(self):
+        """Return the build logs folder, created so it can be opened."""
+        folder = self.session.manager.log_directory
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return folder
+
+    def open_logs_folder(self):
+        """Open the build logs folder in the file manager (PRD U1)."""
+        panels.open_path(self.logs_folder())
+
+    def about_text(self):
+        """Version and file locations shown by Help ▸ About."""
+        settings = self.settings_path or controller.config_path()
+        return (f"dcdocker {buildlog.package_version()}\n"
+                "Build Dreamcast KallistiOS Docker images.\n\n"
+                f"Build logs: {self.session.manager.log_directory}\n"
+                f"Diagnostics: {session.diagnostics_path()}\n"
+                f"Settings: {settings}")
+
+    def show_about(self):
+        """Show the About box."""
+        QMessageBox.about(self, "About dcdocker", self.about_text())
 
     # Notifications -------------------------------------------------------
 
