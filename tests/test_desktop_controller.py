@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from dcdocker import service
+from dcdocker import service, sources
 from dcdocker.desktop import app, controller
 
 
@@ -61,7 +61,7 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
                                                               kos_path="/srv/kos"))
         self.assertEqual(found, controller.Discovery(["16.2.0"]))
         self.assertEqual(discover.call_args_list[0].kwargs["kos_path"], "/srv/kos")
-        self.assertIsNone(discover.call_args_list[1].kwargs["kos_path"])
+        self.assertIsNone(discover.call_args_list[1].kwargs.get("kos_path"))
 
     def test_discover_refs_labels_kind_and_keeps_ref(self):
         with patch.object(service, "discover_snapshots", return_value=[
@@ -78,26 +78,37 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
         self.assertTrue(profiles.call_args.kwargs["refresh"])
 
     def test_offline_discovery_falls_back_to_the_fresh_cache(self):
-        def discover(_source, refresh):
-            if refresh:
-                raise service.ServiceInputError("Could not fetch KallistiOS refs.")
-            return [{"source": "kos", "kind": "tag", "ref": "20DEC26"}]
-
-        with patch.object(service, "discover_snapshots", side_effect=discover):
+        with (patch.object(service, "discover_snapshots",
+                           side_effect=service.ServiceInputError("Could not fetch refs.")) as live,
+              patch.object(sources, "cached_snapshot_entries",
+                           return_value=[("tag", "20DEC26")]) as cached):
             found = controller.discover_refs("kos")
         self.assertEqual(found.choices, [("20DEC26 (tag)", "20DEC26")])
         self.assertIn("Could not fetch", found.offline)
+        live.assert_called_once()  # the fallback never refetches
+        cached.assert_called_once_with("kos")
 
     def test_offline_without_cache_reports_the_live_error(self):
-        errors = iter([service.ServiceInputError("live failed"),
-                       service.ServiceInputError("cache refetch failed")])
-
-        def discover(_source, refresh):  # pylint: disable=unused-argument
-            raise next(errors)
-
-        with patch.object(service, "discover_snapshots", side_effect=discover):
+        with (patch.object(service, "discover_snapshots",
+                           side_effect=service.ServiceInputError("live failed")),
+              patch.object(sources, "cached_snapshot_entries", return_value=[])):
             with self.assertRaisesRegex(service.ServiceInputError, "live failed"):
                 controller.discover_refs("kos")
+
+    def test_offline_profiles_use_the_cached_catalog(self):
+        with (patch.object(service, "discover_profiles",
+                           side_effect=service.ServiceInputError("timed out")),
+              patch.object(sources, "cached_toolchain_profiles", return_value=["16.2.0"])):
+            found = controller.discover_profiles(controller.FormState())
+        self.assertEqual(found, controller.Discovery(["16.2.0"], "timed out"))
+
+    def test_local_profile_errors_have_no_cache_fallback(self):
+        with (patch.object(service, "discover_profiles",
+                           side_effect=service.ServiceInputError("no such checkout")),
+              patch.object(sources, "cached_toolchain_profiles") as cached):
+            with self.assertRaisesRegex(service.ServiceInputError, "no such checkout"):
+                controller.discover_profiles(controller.FormState(kos_path="/srv/kos"))
+        cached.assert_not_called()
 
 
 class SettingsTests(unittest.TestCase):
