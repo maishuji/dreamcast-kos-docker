@@ -145,20 +145,32 @@ def snapshot_date(ref):
     return 2000 + int(name[5:7]), MONTHS.index(name[2:5]) + 1, int(name[:2])
 
 
-def newest_first(entries):
-    """Order ``(kind, ref)`` entries: master, then dated refs newest first, then the rest.
+def release_version(ref):
+    """Return the numeric ``(X, Y, Z)`` of a ``vX.Y.Z`` tag, else None."""
+    if not RELEASE_TAG.fullmatch(ref):
+        return None
+    return tuple(int(part) for part in ref[1:].split("."))
 
-    Upstream APIs return tags alphabetically (``27JUL24`` before ``26JAN25``),
-    which is meaningless for DDMMMYY dates.
+
+def newest_first(entries):
+    """Order ``(kind, ref)`` entries in the groups of PRD R2.
+
+    ``master`` first, then ``vX.Y.Z`` releases by version, then dated snapshots
+    by date, newest first, then any other ref by name. Upstream APIs return tags
+    alphabetically (``27JUL24`` before ``26JAN25``, ``v2.10.0`` before
+    ``v2.2.0``), which is meaningless for both.
     """
     def key(entry):
         ref = entry[1]
         if ref == "master":
             return (0, ())
+        version = release_version(ref)
+        if version is not None:
+            return (1, tuple(-part for part in version))
         date = snapshot_date(ref)
         if date is not None:
-            return (1, tuple(-part for part in date))
-        return (2, (ref,))
+            return (2, tuple(-part for part in date))
+        return (3, (ref,))
     return sorted(entries, key=key)
 
 
@@ -312,52 +324,116 @@ def cached_toolchain_profiles(kos_ref=None):
     return _read_cached_catalog(f"profiles:{defaults.KOS_PROFILES_URL}:{ref_key}")
 
 
-def fetch_snapshot_entries(source, year=None, *, use_cache=False, refresh=False):
-    """Return user-facing snapshot refs with explicit tag/branch labels."""
+SNAPSHOT_SOURCES = ("kos", "kos-ports", "gldc")
+RELEASE_SOURCES = ("kos", "kos-ports")
+MASTER = ("branch", "master")
+
+
+def _snapshot_catalog(source, year):
+    """Return the fork catalog's fetcher and cache key for a source."""
     if source == "kos":
-        fetcher = fetch_snapshot_kos_tags
-        key = f"snapshots:{defaults.KOS_TAGS_URL}"
-    elif source == "kos-ports":
-        fetcher = fetch_snapshot_kosports_tags
-        key = f"snapshots:{defaults.KOS_PORTS_TAGS_URL}"
-    elif source == "gldc":
+        return fetch_snapshot_kos_tags, f"snapshots:{defaults.KOS_TAGS_URL}"
+    if source == "kos-ports":
+        return fetch_snapshot_kosports_tags, f"snapshots:{defaults.KOS_PORTS_TAGS_URL}"
+    if source == "gldc":
         if year is not None:
             raise click.UsageError("--year applies only to KOS and kos-ports snapshots")
-        fetcher = fetch_release_branches_gldc
-        key = f"snapshots:{defaults.GLDC_BRANCHES_URL}"
-    else:
-        raise click.UsageError(f"Unsupported snapshot source: {source}")
-    values = _catalog(key, fetcher, refresh) if use_cache else fetcher()
-    if source == "gldc":
-        return newest_first([("branch", branch) for branch in values])
+        return fetch_release_branches_gldc, f"snapshots:{defaults.GLDC_BRANCHES_URL}"
+    raise click.UsageError(f"Unsupported snapshot source: {source}")
 
-    snapshot_tags = [tag for tag in values if SNAPSHOT_TAG.fullmatch(tag)]
+
+def _snapshot_group(source, values, year):
+    """Shape fork catalog values into dated snapshot entries, newest first."""
+    if source == "gldc":
+        return newest_first([("branch", branch) for branch in values
+                             if branch.startswith("release/")])
+    tags = [tag for tag in values if SNAPSHOT_TAG.fullmatch(tag)]
     if year is not None:
-        snapshot_tags = filter_tags_by_year(snapshot_tags, str(year))
-    return newest_first([("tag", tag) for tag in snapshot_tags] + [("branch", "master")])
+        tags = filter_tags_by_year(tags, str(year))
+    return newest_first([("tag", tag) for tag in tags])
+
+
+def _release_catalog(source):
+    url = defaults.KOS_RELEASES_URL if source == "kos" else defaults.KOS_PORTS_RELEASES_URL
+    name = "KallistiOS" if source == "kos" else "kos-ports"
+    return (lambda: fetch_ref_names(url, f"{name} releases")), f"releases:{url}"
+
+
+def _release_group(values):
+    return newest_first([("release", tag) for tag in values if RELEASE_TAG.fullmatch(tag)])
+
+
+def snapshot_entries(source, year=None, *, use_cache=False, refresh=False):
+    """Return the fork's dated snapshots of a source, newest first (no master)."""
+    fetcher, key = _snapshot_catalog(source, year)
+    values = _catalog(key, fetcher, refresh) if use_cache else fetcher()
+    return _snapshot_group(source, values, year)
+
+
+def release_entries(source, *, use_cache=False, refresh=False):
+    """Return the original repository's ``vX.Y.Z`` releases, newest first."""
+    if source not in RELEASE_SOURCES:
+        return []
+    fetcher, key = _release_catalog(source)
+    values = _catalog(key, fetcher, refresh) if use_cache else fetcher()
+    return _release_group(values)
+
+
+def fetch_snapshot_entries(source, year=None, *, use_cache=False, refresh=False):
+    """Return ``master`` and the fork's snapshots, with explicit kinds."""
+    return [MASTER, *snapshot_entries(source, year, use_cache=use_cache, refresh=refresh)]
+
+
+def discover_entries(source, year=None, *, use_cache=False, refresh=False):
+    """Return ``(entries, errors)`` for all groups of a source (PRD R2, R5).
+
+    ``entries`` holds ``master``, the original releases and the fork snapshots,
+    in that order. ``errors`` maps ``releases`` and ``snapshots`` to a message
+    for a failed group, or None. Raises only when every fetched group fails.
+    A year limits snapshots, so releases are left out when one is given.
+    """
+    _snapshot_catalog(source, year)  # Reject bad input before any request.
+    groups = {"snapshots": lambda: snapshot_entries(source, year, use_cache=use_cache,
+                                                    refresh=refresh)}
+    if source in RELEASE_SOURCES and year is None:
+        groups = {"releases": lambda: release_entries(source, use_cache=use_cache,
+                                                      refresh=refresh), **groups}
+    entries, errors = [MASTER], {"releases": None, "snapshots": None}
+    for group, fetch in groups.items():
+        try:
+            entries += fetch()
+        except click.ClickException as error:
+            errors[group] = error.format_message()
+    failed = [errors[group] for group in groups if errors[group]]
+    if len(failed) == len(groups):
+        raise click.ClickException(" ".join(failed))
+    return newest_first(entries), errors
+
+
+def cached_group_entries(source, group, year=None):
+    """Return one group's cached entries without the network ([] when absent)."""
+    if group == "releases":
+        if source not in RELEASE_SOURCES or year is not None:
+            return []
+        values = _read_cached_catalog(_release_catalog(source)[1])
+        return [] if values is None else _release_group(values)
+    try:
+        key = _snapshot_catalog(source, year)[1]
+    except click.UsageError:
+        return []
+    values = _read_cached_catalog(key)
+    return [] if values is None else _snapshot_group(source, values, year)
 
 
 def cached_snapshot_entries(source, year=None):
-    """Return cached snapshot entries without contacting the network."""
-    if source == "kos":
-        key = f"snapshots:{defaults.KOS_TAGS_URL}"
-    elif source == "kos-ports":
-        key = f"snapshots:{defaults.KOS_PORTS_TAGS_URL}"
-    elif source == "gldc":
-        if year is not None:
-            return []
-        key = f"snapshots:{defaults.GLDC_BRANCHES_URL}"
-    else:
+    """Return cached entries of every group, plus master, without the network."""
+    if source not in SNAPSHOT_SOURCES:
         return []
-    values = _read_cached_catalog(key)
-    if values is None:
+    cached = (cached_group_entries(source, "releases", year)
+              + cached_group_entries(source, "snapshots", year))
+    if not cached:
         return []
-    if source == "gldc":
-        return newest_first([("branch", branch) for branch in values])
-    snapshot_tags = [tag for tag in values if SNAPSHOT_TAG.fullmatch(tag)]
-    if year is not None:
-        snapshot_tags = filter_tags_by_year(snapshot_tags, str(year))
-    return newest_first([("tag", tag) for tag in snapshot_tags] + [("branch", "master")])
+    return newest_first([MASTER, *cached])
 
 
 def list_toolchain_profiles(source_path):
@@ -392,10 +468,13 @@ def fetch_snapshot_kosports_tags():
 
 
 def fetch_release_branches_gldc():
-    """Discover GitLab release branches; never invent a missing master branch."""
+    """Discover the GLdc fork's dated ``release/`` branches.
+
+    ``master`` is not taken from the fork: it is listed without a request and
+    builds the original repository's branch (PRD R2).
+    """
     branches = fetch_ref_names(defaults.GLDC_BRANCHES_URL, "GLdc")
-    return [branch for branch in branches
-            if branch.startswith("release/") or branch == "master"]
+    return [branch for branch in branches if branch.startswith("release/")]
 
 
 def run_git(command, timeout=None):

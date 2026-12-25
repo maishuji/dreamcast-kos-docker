@@ -64,12 +64,19 @@ function formPayload() {
   return payload;
 }
 
+// A datalist cannot hold headings, so each suggestion names its group (PRD R3).
+function groupLabel(entry) {
+  if (entry.ref === "master") return "original, moving branch";
+  if (entry.kind === "release") return "original release";
+  return "fork snapshot";
+}
+
 function fillOptions(listId, entries) {
   const list = document.querySelector("#" + listId);
   list.replaceChildren(...entries.map(entry => {
     const option = document.createElement("option");
     option.value = entry.ref || entry.name;
-    if (entry.kind) option.label = entry.kind;
+    if (entry.kind) option.label = groupLabel(entry);
     return option;
   }));
 }
@@ -90,9 +97,16 @@ async function discoverSnapshots(button) {
   const source = button.dataset.source;
   setStatus("Discovering " + source + " refs...");
   try {
-    const entries = await api("/api/snapshots/" + encodeURIComponent(source) + "?refresh=1");
-    fillOptions(button.dataset.target, entries);
-    setStatus("Found " + entries.length + " " + source + " refs.");
+    const result = await api("/api/snapshots/" + encodeURIComponent(source) + "?refresh=1");
+    fillOptions(button.dataset.target, result.entries);
+    const failed = Object.entries(result.errors).filter(([, message]) => message);
+    if (failed.length) {
+      setStatus("Found " + result.entries.length + " " + source + " refs; " +
+        failed.map(([group, message]) => group + " unavailable: " + message).join(" "), true);
+    } else {
+      setStatus("Found " + result.entries.length + " " + source +
+        " refs: master, original releases, then fork snapshots.");
+    }
   } catch (error) {
     setStatus(error.message, true);
   }

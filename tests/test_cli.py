@@ -96,15 +96,16 @@ class CommandTests(unittest.TestCase):
 
     def test_list_snapshots_prints_typed_refs_without_building(self):
         """Snapshot listing prints refs without invoking Docker."""
-        with patch.object(cli.sources, "fetch_snapshot_entries",
-                          return_value=[("tag", "01FEB25"), ("branch", "master")]), \
+        with patch.object(cli.sources, "discover_entries", return_value=(
+                [("branch", "master"), ("release", "v2.2.2"), ("tag", "01FEB25")],
+                {"releases": None, "snapshots": None})), \
              patch.object(cli.docker, "execute_build",
                           side_effect=AssertionError("Docker invoked")):
             result = CliRunner().invoke(cli.main, ["list", "snapshots", "kos"])
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("TYPE\tREF", result.output)
-        self.assertIn("tag\t01FEB25", result.output)
-        self.assertIn("branch\tmaster", result.output)
+        self.assertIn("TYPE\tORIGIN\tREF", result.output)
+        self.assertIn("branch\toriginal\tmaster\nrelease\toriginal\tv2.2.2\n"
+                      "tag\tfork\t01FEB25", result.output)
 
     def test_remote_profile_listing_uses_api_without_checkout_or_docker(self):
         """Remote profiles use the small catalog endpoint instead of cloning."""

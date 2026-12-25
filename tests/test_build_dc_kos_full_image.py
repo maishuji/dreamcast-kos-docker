@@ -16,7 +16,7 @@ from dcdocker import cli, defaults, docker, sources
 import build_dc_kos_full_image as full_image
 
 
-class FullImageBuildTests(unittest.TestCase):
+class FullImageBuildTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
     """Drive real menus and inspect the resulting Docker arguments."""
 
     def setUp(self):
@@ -73,16 +73,21 @@ class FullImageBuildTests(unittest.TestCase):
                     self.assertIn(f"snapshot_{source}=master", command)
                 self.assertEqual(command[command.index("-t") + 1], f"test/dc-kos-image:{tag}")
 
+    @staticmethod
+    def catalogs(by_url):
+        """Answer each catalog URL with its own ref names."""
+        def get(url, **_kwargs):
+            return Mock(status_code=200, headers={}, links={},
+                        json=Mock(return_value=[{"name": name} for name in by_url.get(url, [])]))
+        return get
+
     def test_snapshot_names_and_arguments(self):
-        self.http.side_effect = [
-            Mock(status_code=200, headers={}, links={},
-                 json=Mock(return_value=[{"name": "01MAR25"}])),
-            Mock(status_code=200, headers={}, links={},
-                 json=Mock(return_value=[{"name": "02MAR25"}])),
-            Mock(status_code=200, headers={}, links={},
-                 json=Mock(return_value=[{"name": "release/03MAR25"}])),
-        ]
-        result = self.invoke(["-p", "custom"], "2\n1\n2\n1\n1\n1\n")
+        self.http.side_effect = self.catalogs({
+            defaults.KOS_TAGS_URL: ["01MAR25"], defaults.KOS_PORTS_TAGS_URL: ["02MAR25"],
+            defaults.GLDC_BRANCHES_URL: ["master", "release/03MAR25"]})
+        # Menus: KOS [master, 2025 fork snapshots], kos-ports likewise, GLdc
+        # [master, release/03MAR25]; the releases group is empty, so not offered.
+        result = self.invoke(["-p", "custom"], "2\n1\n2\n1\n2\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
         command = self.docker.call_args.args[0]
         self.assertIn("test/dc-kos-image:custom-01mar25-kp02mar25-gl03mar25", command)
@@ -90,12 +95,40 @@ class FullImageBuildTests(unittest.TestCase):
         self.assertIn("snapshot_kosports=02MAR25", command)
         self.assertIn("snapshot_gldc=release/03MAR25", command)
 
+    def test_original_releases_are_a_separate_menu_group(self):
+        self.http.side_effect = self.catalogs({
+            defaults.KOS_RELEASES_URL: ["v2.2.2", "v2.10.0", "v2.2.1", "1.0"],
+            defaults.KOS_TAGS_URL: ["25DEC26", "v2.2.2"]})
+        result = self.invoke(["--kos-ports-ref", "master", "--gldc-ref", "master"],
+                             "2\n1\n1\n")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("1. master (original repository, moving branch)\n"
+                      "2. original releases\n3. 2026 fork snapshots", result.output)
+        self.assertIn("1. v2.10.0\n2. v2.2.2\n3. v2.2.1\n", result.output)
+        command = self.docker.call_args.args[0]
+        self.assertIn("snapshot_kos=v2.10.0", command)
+        self.assertIn("kos_origin=original", command)
+        self.assertIn("test/dc-kos-image:16.2.0-v2.10.0", command)
+
+    def test_a_failed_group_warns_and_keeps_the_other(self):
+        def get(url, **_kwargs):
+            if url == defaults.KOS_RELEASES_URL:
+                raise sources.requests.ConnectionError("offline")
+            return self.catalogs({defaults.KOS_TAGS_URL: ["25DEC26"]})(url)
+        self.http.side_effect = get
+        result = self.invoke(["--kos-ports-ref", "master", "--gldc-ref", "master"],
+                             "2\n1\n1\n")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Warning: releases unavailable", result.output)
+        self.assertIn("snapshot_kos=25DEC26", self.docker.call_args.args[0])
+
     def test_explicit_kos_ports_skips_its_menu_and_discovery(self):
         result = self.invoke(["--kos-ports-branch", "feature/My-Branch"], "1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(self.http.call_count, 2)
-        self.assertNotIn(defaults.KOS_PORTS_TAGS_URL,
-                         [call.args[0] for call in self.http.call_args_list])
+        urls = [call.args[0] for call in self.http.call_args_list]
+        self.assertEqual(len(urls), 3)  # KOS releases and snapshots, GLdc branches.
+        self.assertNotIn(defaults.KOS_PORTS_TAGS_URL, urls)
+        self.assertNotIn(defaults.KOS_PORTS_RELEASES_URL, urls)
         command = self.docker.call_args.args[0]
         self.assertIn("snapshot_kosports=feature/My-Branch", command)
         self.assertIn("test/dc-kos-image:16.2.0-latest-kpfeature-my-branch-rc3f799196d8d", command)
@@ -137,7 +170,8 @@ class FullImageBuildTests(unittest.TestCase):
                              (["--kos-ref", "master", "--kos-ports-ref", "master"], "GLdc")):
             for response, message in failures:
                 with self.subTest(source=source, message=message):
-                    self.http.side_effect = [response]
+                    # KOS and kos-ports query two catalogs; discovery fails when both do.
+                    self.http.side_effect = [response] * (1 if source == "GLdc" else 2)
                     result = self.invoke(args=args)
                     self.assertEqual(result.exit_code, 1, result.output)
                     self.assertIn(source, result.output)
@@ -161,15 +195,16 @@ class FullImageBuildTests(unittest.TestCase):
                     self.assertNotIn("Traceback", result.output)
                     self.docker.assert_not_called()
 
-    def test_empty_or_nonmatching_gldc_choices_fail_without_empty_menu(self):
-        for payload in ([], [{"name": "feature/unrelated"}]):
+    def test_empty_or_nonmatching_gldc_catalog_offers_only_original_master(self):
+        for payload in ([], [{"name": "feature/unrelated"}, {"name": "master"}]):
             with self.subTest(payload=payload):
                 self.http.return_value.json.return_value = payload
-                result = self.invoke(["--kos-ref", "master", "--kos-ports-ref", "master"])
-                self.assertEqual(result.exit_code, 1, result.output)
-                self.assertIn("No matching", result.output)
-                self.assertNotIn("1-0", result.output)
-                self.docker.assert_not_called()
+                result = self.invoke(["--kos-ref", "master", "--kos-ports-ref", "master"],
+                                     "1\n1\n")
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertIn("Select an option (1-1)", result.output)
+                self.assertNotIn("feature/unrelated", result.output.split("Output image")[0])
+                self.assertIn("gldc_origin=original", self.docker.call_args.args[0])
 
     def test_invalid_menu_answers_retry(self):
         result = self.invoke(answers="bad\n0\n4\n1\n1\n1\n1\n")

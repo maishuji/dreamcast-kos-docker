@@ -84,37 +84,54 @@ def prompt_choice(prompt, choices):
             print("Invalid input. Please enter a number.")
 
 
-def choose_snapshot(source, tags):
-    """Choose the moving master branch or a tag year, then a tag (newest first)."""
-    branch = "master (branch)"
-    year = prompt_choice(
-        f"\nChoose the master branch, or a snapshot tag year for {source}:",
-        [branch, *sources.snapshot_years(tags)],
-    )
-    if year == branch:
+MASTER_CHOICE = "master (original repository, moving branch)"
+RELEASES_CHOICE = "original releases"
+
+
+def discovered(source):
+    """Fetch every group of a source live; warn about a failed group (PRD R5)."""
+    entries, errors = sources.discover_entries(source)
+    for group, message in errors.items():
+        if message:
+            click.echo(f"Warning: {group} unavailable, showing the rest. {message}", err=True)
+    return entries
+
+
+def choose_snapshot(source, entries):
+    """Choose master, an original release, or a fork snapshot year, then a tag."""
+    releases = [ref for kind, ref in entries if kind == "release"]
+    snapshots = [ref for kind, ref in entries if kind == "tag"]
+    choices = [MASTER_CHOICE, *([RELEASES_CHOICE] if releases else []),
+               *(f"{year} fork snapshots" for year in sources.snapshot_years(snapshots))]
+    group = prompt_choice(
+        f"\nChoose {source} master, an original release, or a year of fork snapshots:",
+        choices)
+    if group == MASTER_CHOICE:
         return "master"
-    return prompt_choice(f"\nChoose a {source} snapshot tag:",
-                         sources.newest_refs(sources.filter_tags_by_year(tags, year)))
+    if group == RELEASES_CHOICE:
+        return prompt_choice(f"\nChoose a {source} release (original repository):", releases)
+    year = group.split()[0]
+    return prompt_choice(f"\nChoose a {source} snapshot (fork):",
+                         sources.newest_refs(sources.filter_tags_by_year(snapshots, year)))
 
 
 def choose_snapshot_kos():
-    """Fetch the tag catalog once, then select a KallistiOS snapshot."""
-    return choose_snapshot("KOS", sources.fetch_snapshot_kos_tags())
+    """Fetch the catalogs once, then select a KallistiOS ref."""
+    return choose_snapshot("KOS", discovered("kos"))
 
 
 def choose_snapshot_kosports():
-    """Fetch the tag catalog once, then select a kos-ports snapshot."""
-    return choose_snapshot("kos-ports", sources.fetch_snapshot_kosports_tags())
+    """Fetch the catalogs once, then select a kos-ports ref."""
+    return choose_snapshot("kos-ports", discovered("kos-ports"))
 
 
 def choose_snapshot_gldc():
-    """
-    Choose which release branch to use for GLdc
-    """
-    return prompt_choice(
-        "\nChoose a release branch for GLdc (master for latest):",
-        sources.newest_refs(sources.fetch_release_branches_gldc()),
-    )
+    """Choose original master or a dated release branch of the GLdc fork."""
+    refs = [ref for _kind, ref in discovered("gldc")]
+    choice = prompt_choice(
+        "\nChoose GLdc master (original repository) or a fork release branch:",
+        [MASTER_CHOICE if ref == "master" else ref for ref in refs])
+    return "master" if choice == MASTER_CHOICE else choice
 
 
 @click.command()
@@ -442,12 +459,16 @@ main.add_command(list_profiles, "profiles")
 @click.option("--refresh", is_flag=True, help="Ignore a fresh catalog cache and query upstream.")
 @click.argument("prefix", required=False, default="", type=SnapshotPrefixType())
 def list_snapshots(source, year, refresh, prefix):
-    """List snapshot tags and moving branches for SOURCE."""
-    entries = sources.fetch_snapshot_entries(source.lower(), year, use_cache=True, refresh=refresh)
-    click.echo("TYPE\tREF")
+    """List master, original releases and fork snapshots for SOURCE."""
+    entries, errors = sources.discover_entries(source.lower(), year, use_cache=True,
+                                               refresh=refresh)
+    for group, message in errors.items():
+        if message:
+            click.echo(f"Warning: {group} unavailable. {message}", err=True)
+    click.echo("TYPE\tORIGIN\tREF")
     for kind, ref in entries:
         if ref.startswith(prefix):
-            click.echo(f"{kind}\t{ref}")
+            click.echo(f"{kind}\t{sources.resolve_origin(ref)}\t{ref}")
 
 
 def legacy_notice(command):

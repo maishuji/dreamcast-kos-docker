@@ -73,13 +73,22 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
         self.assertIsNone(discover.call_args_list[1].kwargs.get("kos_path"))
 
     def test_discover_refs_labels_kind_and_keeps_ref(self):
-        with patch.object(service, "discover_snapshots", return_value=[
-                {"source": "kos", "kind": "tag", "ref": "v2.1.0"}]):
-            self.assertEqual(controller.discover_refs("kos").choices,
-                             [("v2.1.0 (tag)", "v2.1.0")])
+        entries = [{"source": "kos", "kind": kind, "ref": ref, "origin": origin}
+                   for kind, ref, origin in (("branch", "master", "original"),
+                                             ("release", "v2.2.2", "original"),
+                                             ("tag", "25DEC26", "fork"))]
+        with patch.object(service, "discover_snapshots", return_value={
+                "entries": entries, "errors": {"releases": None, "snapshots": None}}):
+            found = controller.discover_refs("kos")
+        self.assertEqual(found.choices, [
+            ("master (original)", "master"),
+            ("Original releases", None), ("v2.2.2 (release)", "v2.2.2"),
+            ("Fork snapshots", None), ("25DEC26 (snapshot)", "25DEC26")])
+        self.assertEqual(found.count, 3)
 
     def test_discover_bypasses_the_cache_so_new_tags_appear(self):
-        with (patch.object(service, "discover_snapshots", return_value=[]) as refs,
+        with (patch.object(service, "discover_snapshots", return_value={
+                "entries": [], "errors": {"releases": None, "snapshots": None}}) as refs,
               patch.object(service, "discover_profiles", return_value=[]) as profiles):
             self.assertEqual(controller.discover_refs("kos").offline, "")
             controller.discover_profiles(controller.FormState())
@@ -90,12 +99,29 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
         with (patch.object(service, "discover_snapshots",
                            side_effect=service.ServiceInputError("Could not fetch refs.")) as live,
               patch.object(sources, "cached_snapshot_entries",
-                           return_value=[("tag", "20DEC26")]) as cached):
+                           return_value=[("branch", "master"), ("tag", "20DEC26")]) as cached):
             found = controller.discover_refs("kos")
-        self.assertEqual(found.choices, [("20DEC26 (tag)", "20DEC26")])
+        self.assertEqual(found.choices, [("master (original)", "master"),
+                                         ("Fork snapshots", None),
+                                         ("20DEC26 (snapshot)", "20DEC26")])
         self.assertIn("Could not fetch", found.offline)
         live.assert_called_once()  # the fallback never refetches
         cached.assert_called_once_with("kos")
+
+    def test_a_failed_group_is_filled_from_its_cache(self):
+        live = {"entries": [{"source": "kos", "kind": "branch", "ref": "master",
+                             "origin": "original"},
+                            {"source": "kos", "kind": "tag", "ref": "25DEC26", "origin": "fork"}],
+                "errors": {"releases": "Could not fetch KallistiOS releases refs.",
+                           "snapshots": None}}
+        with (patch.object(service, "discover_snapshots", return_value=live),
+              patch.object(sources, "cached_group_entries",
+                           return_value=[("release", "v2.2.2")]) as cached):
+            found = controller.discover_refs("kos")
+        cached.assert_called_once_with("kos", "releases")
+        self.assertEqual([value for _label, value in found.choices],
+                         ["master", None, "v2.2.2", None, "25DEC26"])
+        self.assertIn("releases", found.offline)
 
     def test_offline_without_cache_reports_the_live_error(self):
         with (patch.object(service, "discover_snapshots",

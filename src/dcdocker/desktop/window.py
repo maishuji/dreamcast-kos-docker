@@ -371,7 +371,7 @@ class MainWindow(QMainWindow):
 
         def done(found):
             self._fill(self.profile, [(name, name) for name in found.choices])
-            self._report_discovery(found, f"Found {len(found.choices)} profiles. "
+            self._report_discovery(found, f"Found {found.count} profiles. "
                                           "Choose one or type a value.")
             self._open_choices(self.profile)
 
@@ -385,8 +385,8 @@ class MainWindow(QMainWindow):
 
         def done(found):
             self._fill(self.refs[source], found.choices)
-            self._report_discovery(found, f"Found {len(found.choices)} {source} refs. "
-                                          "Newest first.")
+            self._report_discovery(found, f"Found {found.count} {source} refs, "
+                                          "grouped by repository, newest first.")
             self._open_choices(self.refs[source])
 
         self.run_task(lambda: controller.discover_refs(source), done,
@@ -396,8 +396,8 @@ class MainWindow(QMainWindow):
     def _report_discovery(self, found, message):
         """Say when the list is a cached copy because the live fetch failed."""
         if found.offline:
-            self.set_status(f"Offline: showing the cached list (up to an hour old). "
-                            f"{message}\n{found.offline}", error=True)
+            self.set_status(f"Offline: cached refs (up to an hour old) shown where the live "
+                            f"fetch failed. {message}\n{found.offline}", error=True)
         else:
             self.set_status(message)
 
@@ -412,7 +412,17 @@ class MainWindow(QMainWindow):
         combo.clear()
         for label, value in choices:
             combo.addItem(label, value)
+            if value is None:  # A group heading (PRD R3): shown, never selected.
+                item = combo.model().item(combo.count() - 1)
+                item.setEnabled(False)
+                item.setSelectable(False)
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
         combo.setCurrentText(current)
+        # Let the list be wider than the field, so labels are never cut off.
+        view = combo.view()
+        view.setMinimumWidth(view.sizeHintForColumn(0) + 2 * view.frameWidth() + 24)
 
     def preview(self):
         """Plan the build offline and show it (PRD F3)."""
