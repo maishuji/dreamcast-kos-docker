@@ -15,7 +15,7 @@ three sources.
   its last sync with the original repository, which a user cannot see.
 - The original repositories publish **release tags** (`v2.2.2` for KOS and
   kos-ports). These are coarser and longer-lived than snapshots, and users
-  cannot select them today.
+  cannot select them in any menu today.
 
 ## Goal
 
@@ -36,41 +36,42 @@ snapshots on the forks, and show releases and snapshots as distinct choices.
 
 | ID | Requirement |
 | --- | --- |
-| O1 | Each source is fetched from an *origin*, `original` or `fork`. With no explicit origin it follows the ref: `master` and release tags (`vX.Y.Z`) use the original; dated snapshots (`DDMMMYY`, GLdc `release/DDMMMYY`) and every other branch, tag or commit use the fork, as today. |
-| O2 | `dcdocker build kos-image` accepts `--kos-origin`, `--kos-ports-origin` and `--gldc-origin` with `original`, `fork` or `auto` (default, O1). The service API, the desktop app and the browser GUI pass the same values. |
-| O3 | The Docker recipe receives origins, not URLs, as build arguments (`kos_origin`, `kosports_origin`, `gldc_origin`, default `auto`). Only the six repositories above can be built. A direct `docker build` without the arguments follows O1. |
-| O4 | The plan shows each source's repository. The recorded provenance in the image already holds the repository and stays unchanged. |
-| O5 | Generated image tags stay readable: a release ref appears as is (`16.2.0-gdb-v2.2.2-kpv2.2.2`), `master` still gives `latest`, snapshots are unchanged. When an explicit origin differs from O1, the tag gains the existing `-r<digest>` discriminator, computed over refs and origins, so `master` from the fork never reuses the tag of `master` from the original. |
+| O1 | Each source is fetched from an *origin*, `original` or `fork`. The default origin, `auto`, follows the ref: `master` and release tags (`vX.Y.Z`) use the original; dated snapshots (`DDMMMYY`, GLdc `release/DDMMMYY`) and every other branch, tag or commit use the fork, as today. |
+| O2 | `dcdocker build kos-image` and the service API accept `--kos-origin`, `--kos-ports-origin` and `--gldc-origin` (`kos_origin`, `kos_ports_origin`, `gldc_origin`) with `original`, `fork` or `auto`. The desktop app and the browser GUI have no origin control: every entry they discover resolves to its own origin under `auto` (R2), and typed refs follow O1. |
+| O3 | The Docker recipe receives origins, not URLs, as build arguments (`kos_origin`, `kosports_origin`, `gldc_origin`, default `auto`), for the KOS and kos-ports checkouts and for GLdc. Only the six repositories above can be built. A direct `docker build` without the arguments follows O1. The recipe's default kos-ports ref becomes `master`. |
+| O4 | The plan shows each source's repository. The build record stores the requested and resolved origin of each source. After the build, dcdocker compares the repository recorded inside the image with the resolved one, and a mismatch fails the build like a commit mismatch does today. |
+| O5 | Generated image tags stay readable. `master` still gives `latest`; snapshots are unchanged; KOS and kos-ports release refs join the readable names (`16.2.0-gdb-v2.2.2-kpv2.2.2`), so they lose the `-r<digest>` they get today. Every other ref keeps its current tag, digest included. Origins enter the digest only when an explicit origin differs from the `auto` result, so `master` from the fork never reuses the tag of `master` from the original. |
 
 ### Release discovery
 
 | ID | Requirement |
 | --- | --- |
-| R1 | KOS and kos-ports discovery also lists the original repository's release tags (`vX.Y.Z`), newest version first. GLdc lists no releases: its only tags (`1.0`, `1.1`) date from 2019 and do not build with current KOS. |
-| R2 | Discovered entries carry their origin. Order: `master` (original), then original releases, then fork snapshots, newest first within each group. |
-| R3 | The desktop and browser choice lists show the groups under non-selectable headings, *Original releases* and *Fork snapshots*, with `master` above them labelled as the original's moving branch. |
+| R1 | KOS and kos-ports discovery also lists the original repository's release tags (`vX.Y.Z`), newest version first by numeric comparison (`v2.10.0` above `v2.2.2`). GLdc lists no releases: its only tags (`1.0`, `1.1`) date from 2019 and do not build with current KOS. |
+| R2 | Discovered entries carry their origin and kind: `master` (`branch`, original), releases (`release`, original), snapshots (`tag`, or `branch` for GLdc, fork). Order: `master`, releases, snapshots, newest first within each group. For every source, `master` is listed without a request, as KOS and kos-ports do today; GLdc no longer lists the fork's `master`. |
+| R3 | The desktop choice lists show the groups under non-selectable headings, *Original releases* and *Fork snapshots*, with `master` above them labelled as the original's moving branch. The browser GUI keeps its free-text fields with suggestions, which cannot hold headings; there, each suggestion is labelled with its group instead. |
 | R4 | Interactive `dcdocker build` asks first for *master*, *original releases* or a snapshot year. `dcdocker list snapshots` prints the origin of each entry. |
-| R5 | A failed release lookup does not hide fork snapshots, or the reverse: each group reports its own error, and discovery fails only when both fail. |
+| R5 | Releases and snapshots are fetched and cached separately. Discovery returns the entries of every group that succeeded plus one error message per failed group, and fails only when every group fails. The desktop app reports a failed group in the status bar and still shows the other; its offline fallback works per group. |
 
 ### Compatibility
 
 | ID | Requirement |
 | --- | --- |
-| C1 | Before a build, the plan warns when the selected kos-ports ref uses `recipe.mk` ports but the selected KOS ref has no `KOS_SYSROOT` (KOS older than v2.2.3), for example KOS `v2.2.2` with kos-ports `25DEC26`. The check reads two files through the hosting APIs; when it cannot run, the plan says so and the build proceeds. It never blocks a build. |
+| C1 | Before a build starts, dcdocker warns when the selected kos-ports ref uses `recipe.mk` ports but the selected KOS ref has no `KOS_SYSROOT` (KOS older than v2.2.3), for example KOS `v2.2.2` with kos-ports `25DEC26`. The check reads, from each source's resolved repository at the selected ref, `libGL/recipe.mk` in kos-ports and `env/environ_base.sh` (or, before 2026, `environ_base.sh`) in KOS. It runs after the offline plan, never inside it: the desktop app runs it in the background after *Preview plan* and before *Build*, and the CLI runs it before the final confirmation, not with `--dry-run`. It uses raw-file downloads, not the rate-limited API. When it cannot run, it says so; it never blocks a build. |
 
 ### Non-functional
 
 | ID | Requirement |
 | --- | --- |
-| N1 | Existing commands keep working: explicit snapshot and branch refs build from the same repositories as before. Only `master` changes origin. |
-| N2 | Catalog caching, pagination limits and error messages follow the existing discovery rules. |
-| N3 | Each milestone is verified with unit tests and, for S1, a real image build from original `master`. |
+| N1 | Only `master` and release (`vX.Y.Z`) refs change repository and, for releases, image tag. Explicit snapshots, branches and commits build from the same repositories, with the same tags, as before. |
+| N2 | Catalog caching, pagination limits and error messages follow the existing discovery rules. Desktop and browser Discover refresh every group; `dcdocker list` and shell completion keep the one-hour cache. |
+| N3 | Each milestone updates the README and is verified with unit tests; S1 also with a real image build from original `master`. |
 
 ## Out of scope
 
 - Arbitrary repository URLs. Users who need another fork use `--base-image`
   and a custom recipe.
 - GLdc release tags (R1).
+- Origin controls in the desktop app and the browser GUI (O2).
 - Changing the toolchain (`dc-chain`) source, which already uses the original
   KallistiOS repository.
 
@@ -78,6 +79,6 @@ snapshots on the forks, and show releases and snapshots as distinct choices.
 
 | Milestone | Scope |
 | --- | --- |
-| S1 | Origins: O1–O5, `master` from the original repositories. |
-| S2 | Release discovery: R1–R5 in the CLI, the service, the desktop app and the browser GUI. |
+| S1 | Origins: O1–O5, `master` from the original repositories, recipe default kos-ports `master`. |
+| S2 | Release discovery: R1–R5 in the service, the CLI, the desktop app and the browser GUI. |
 | S3 | Compatibility warning: C1. |
