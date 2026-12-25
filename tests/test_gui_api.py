@@ -71,11 +71,14 @@ class GuiApiTests(unittest.TestCase):
         discover.assert_called_once_with(kos_path=None, kos_ref=None, refresh=True)
 
     def test_snapshot_discovery_preserves_source_and_year(self):
+        result = {"entries": [{"source": "kos", "kind": "tag", "ref": "01MAR25",
+                               "origin": "fork"}],
+                  "errors": {"releases": None, "snapshots": None}}
         with patch("dcdocker.gui.routes.service.discover_snapshots",
-                   return_value=[{"source": "kos", "kind": "tag", "ref": "01MAR25"}]) as discover:
+                   return_value=result) as discover:
             response, data = self.request("GET", "/api/snapshots/kos?year=2025")
         self.assertEqual(response.status, 200)
-        self.assertEqual(data, [{"source": "kos", "kind": "tag", "ref": "01MAR25"}])
+        self.assertEqual(data, result)
         discover.assert_called_once_with("kos", year=2025, refresh=False)
 
     def test_invalid_query_and_missing_token_are_rejected(self):

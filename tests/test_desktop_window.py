@@ -190,7 +190,7 @@ class WindowTests(unittest.TestCase):
         with patch.object(controller, "discover_refs", return_value=found):
             self.window.discover_refs("kos")
             self.assertTrue(wait_until(lambda: self.window.refs["kos"].count() == 1))
-        self.assertIn("Offline: cached refs", self.window.status.text())
+        self.assertIn("could not be fetched", self.window.status.text())
         self.assertIn("Could not fetch refs.", self.window.status.toolTip())
         self.assertEqual(self.window.status.property("severity"), "error")
 

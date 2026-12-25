@@ -356,7 +356,7 @@ def _snapshot_group(source, values, year):
 def _release_catalog(source):
     url = defaults.KOS_RELEASES_URL if source == "kos" else defaults.KOS_PORTS_RELEASES_URL
     name = "KallistiOS" if source == "kos" else "kos-ports"
-    return (lambda: fetch_ref_names(url, f"{name} releases")), f"releases:{url}"
+    return (lambda: fetch_ref_names(url, f"{name} release")), f"releases:{url}"
 
 
 def _release_group(values):
@@ -459,12 +459,12 @@ def list_toolchain_profiles(source_path):
 
 def fetch_snapshot_kos_tags():
     """Discover KallistiOS tags using GitHub's paginated repository tags endpoint."""
-    return fetch_ref_names(defaults.KOS_TAGS_URL, "KallistiOS")
+    return fetch_ref_names(defaults.KOS_TAGS_URL, "KallistiOS snapshot")
 
 
 def fetch_snapshot_kosports_tags():
     """Discover kos-ports tags separately from branches."""
-    return fetch_ref_names(defaults.KOS_PORTS_TAGS_URL, "kos-ports")
+    return fetch_ref_names(defaults.KOS_PORTS_TAGS_URL, "kos-ports snapshot")
 
 
 def fetch_release_branches_gldc():

@@ -396,8 +396,9 @@ class MainWindow(QMainWindow):
     def _report_discovery(self, found, message):
         """Say when the list is a cached copy because the live fetch failed."""
         if found.offline:
-            self.set_status(f"Offline: cached refs (up to an hour old) shown where the live "
-                            f"fetch failed. {message}\n{found.offline}", error=True)
+            self.set_status(f"Some refs could not be fetched; their cached list (up to an "
+                            f"hour old) is shown if there is one. {message}\n{found.offline}",
+                            error=True)
         else:
             self.set_status(message)
 
