@@ -27,7 +27,7 @@ class RawFileTests(unittest.TestCase):
                                               "25DEC26", "libGL/recipe.mk"), "x")
         get.assert_called_once_with(
             "https://raw.githubusercontent.com/maishuji/kos-ports/25DEC26/libGL/recipe.mk",
-            timeout=defaults.REQUEST_TIMEOUT)
+            timeout=defaults.COMPATIBILITY_TIMEOUT)
         with patch.object(sources.requests, "get", return_value=page(404)):
             self.assertIsNone(sources.raw_file("https://github.com/a/b.git", "m", "f"))
         for failure in (page(500), requests.ConnectionError("offline")):

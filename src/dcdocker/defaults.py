@@ -28,6 +28,8 @@ REPOSITORIES = {
              "fork": "https://gitlab.com/quentin.cartier.dev/GLdc.git"},
 }
 REQUEST_TIMEOUT = 30
+# The compatibility check only warns, so it must not hold a build up for long.
+COMPATIBILITY_TIMEOUT = 10
 REF_PAGE_SIZE = 100
 MAX_REF_PAGES = 20
 CATALOG_CACHE_TTL = 60 * 60

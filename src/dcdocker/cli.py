@@ -286,6 +286,7 @@ def full_image_command(ctx, **options):
     with sources.ready_context() as build_context:
         plan = builds.plan_full_image(spec, build_context)
         show_full_image(spec, plan)
+        click.echo("Checking KOS / kos-ports compatibility…")
         compatibility = builds.check_compatibility(spec)
         if compatibility.status != "ok":
             label = "Warning" if compatibility.status == "warning" else "Note"

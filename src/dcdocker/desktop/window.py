@@ -447,7 +447,10 @@ class MainWindow(QMainWindow):
         if state.build_type != controller.FULL_IMAGE:
             return
         self.run_task(lambda: controller.check_compatibility(state), on_result,
-                      lambda _message: None)
+                      lambda message: on_result({
+                          "status": "unknown",
+                          "message": f"Could not check KOS / kos-ports compatibility: "
+                                     f"{message}"}))
 
     def _show_plan_compatibility(self, result, shown):
         """Add the check to the plan it was run for and, when it warns, to the status bar."""
@@ -457,10 +460,9 @@ class MainWindow(QMainWindow):
         if result["status"] == "warning":
             self.set_status(f"Warning: {result['message']}", error=True)
 
-    def _show_build_compatibility(self, result):
+    def _show_build_compatibility(self, result, image):
         if result["status"] == "warning" and self.session.active:
-            self.set_status(f"{self.status.toolTip()} Warning: {result['message']}",
-                            error=True)
+            self.set_status(f"Building {image}… Warning: {result['message']}", error=True)
 
     def _browse_kos_path(self):
         directory = QFileDialog.getExistingDirectory(
@@ -485,7 +487,8 @@ class MainWindow(QMainWindow):
         self._set_building(True, snapshot["image"])
         self.set_status(f"Building {snapshot['image']}…")
         self.poll_timer.start()
-        self._check_compatibility(self.state(), self._show_build_compatibility)
+        self._check_compatibility(
+            self.state(), lambda found: self._show_build_compatibility(found, snapshot["image"]))
         return snapshot
 
     def cancel_build(self):
