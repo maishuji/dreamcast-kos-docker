@@ -169,6 +169,20 @@ class SettingsTests(unittest.TestCase):
             loaded = controller.load_settings(path)
         self.assertEqual(loaded, controller.FormState(profile="15"))
 
+    def test_sources_tab_preferences_round_trip_and_validate(self):
+        preferences = controller.Preferences(sources_splitter=(200, 210, 220), commit_count=50)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "desktop.json"
+            controller.save_settings(controller.FormState(), path, preferences)
+            loaded = controller.load_preferences(path)
+            self.assertEqual((loaded.sources_splitter, loaded.commit_count), ((200, 210, 220), 50))
+            for count, splitter in ((40, [1, 2]), (True, "x"), (50.0, [1, 2, -3])):
+                path.write_text(json.dumps({"commit_count": count,
+                                            "window": {"sources_splitter": splitter}}),
+                                encoding="utf-8")
+                loaded = controller.load_preferences(path)
+                self.assertEqual((loaded.sources_splitter, loaded.commit_count), ((), 25))
+
     def test_default_path_follows_xdg_config_home(self):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/cfg"}):
             self.assertEqual(controller.config_path(), Path("/tmp/cfg/dcdocker/desktop.json"))

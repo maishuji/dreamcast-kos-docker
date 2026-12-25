@@ -13,8 +13,10 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSplitter, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from dcdocker import buildlog, jobs, service
-from dcdocker.desktop import appearance, controller, panels, session, themes
+from dcdocker import buildlog, commits, jobs, service
+from dcdocker.desktop import (
+    appearance, controller, panels, session, sources_tab, themes,
+)
 
 POLL_INTERVAL_MS = 500
 LOG_TAB_TITLES = {
@@ -27,7 +29,7 @@ LOG_TAB_TITLES = {
 
 def error_message(error):
     """Return a short, user-facing message for an exception."""
-    if isinstance(error, service.ServiceInputError):
+    if isinstance(error, (service.ServiceInputError, commits.CommitError)):
         return str(error)
     return f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
 
@@ -96,12 +98,7 @@ class MainWindow(QMainWindow):
         self.plan = QPlainTextEdit(readOnly=True)
         self.plan.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.plan.setPlaceholderText("Preview a build plan to see the image and Docker command.")
-        self.build_panel = panels.BuildPanel()
-        self.history = panels.HistoryTable()
-        self.tabs = QTabWidget()
-        self.tabs.addTab(self.plan, "Plan")
-        self.tabs.addTab(self.build_panel, "Build log")
-        self.tabs.addTab(self.history, "History")
+        self._create_tabs()
         self.poll_timer = QTimer(self, interval=POLL_INTERVAL_MS)
         self.tray = self._create_tray()
         self.notifier = self._tray_notify
@@ -139,6 +136,18 @@ class MainWindow(QMainWindow):
         self.busy_bar.hide()
         self.elapsed = QLabel()
         self.elapsed.hide()
+
+    def _create_tabs(self):
+        """Plan, Build log, History and Sources (PRD F3, F4, F11; Sources tab PRD L1)."""
+        self.build_panel = panels.BuildPanel()
+        self.history = panels.HistoryTable()
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.plan, "Plan")
+        self.tabs.addTab(self.build_panel, "Build log")
+        self.tabs.addTab(self.history, "History")
+        self.sources_tab = sources_tab.SourcesTab(controller.load_commits, self.run_task)
+        self.tabs.addTab(self.sources_tab, sources_tab.TITLE)
+        self.tabs.setTabToolTip(self.tabs.indexOf(self.sources_tab), sources_tab.TOOLTIP)
 
     @staticmethod
     def _editable_combo():
@@ -239,6 +248,8 @@ class MainWindow(QMainWindow):
             group.addAction(action)
             theme_menu.addAction(action)
             self.theme_actions[name] = action
+        view.addSeparator()
+        self._action(view, "Refresh &sources", self.refresh_sources, "Ctrl+R")
 
         help_menu = menu_bar.addMenu("&Help")
         self._action(help_menu, "&About dcdocker", self.show_about)
@@ -254,6 +265,18 @@ class MainWindow(QMainWindow):
         self.cancel_button.clicked.connect(self.cancel_build)
         self.poll_timer.timeout.connect(self.poll_build)
         self.history.log_requested.connect(panels.open_path)
+        self.sources_tab.title_changed.connect(
+            lambda title: self.tabs.setTabText(self.tabs.indexOf(self.sources_tab), title))
+        for source, combo in self.refs.items():
+            self._connect_ref(source, combo)
+
+    def _connect_ref(self, source, combo):
+        """Choosing a ref loads its commits at once; typing waits for a pause (PRD B1)."""
+        combo.activated.connect(lambda _index: self.sources_tab.set_ref(
+            source, combo.currentText(), immediate=True))
+        combo.editTextChanged.connect(lambda text: self.sources_tab.set_ref(source, text))
+        combo.lineEdit().editingFinished.connect(lambda: self.sources_tab.set_ref(
+            source, combo.currentText(), immediate=True))
 
     # State ---------------------------------------------------------------
 
@@ -290,6 +313,8 @@ class MainWindow(QMainWindow):
             theme=self.appearance.name,
             geometry=bytes(self.saveGeometry().toBase64()).decode("ascii"),
             splitter=tuple(self.splitter.sizes()),
+            sources_splitter=tuple(self.sources_tab.splitter.sizes()),
+            commit_count=self.sources_tab.count(),
         )
 
     def save_settings(self):
@@ -301,6 +326,9 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(QByteArray.fromBase64(preferences.geometry.encode("ascii")))
         if preferences.splitter and all(preferences.splitter):
             self.splitter.setSizes(list(preferences.splitter))
+        if preferences.sources_splitter and all(preferences.sources_splitter):
+            self.sources_tab.splitter.setSizes(list(preferences.sources_splitter))
+        self.sources_tab.set_count(preferences.commit_count)
 
     def apply_theme(self, name, save=True):
         """Switch the theme at once and remember it (PRD T1, T2, T4)."""
@@ -310,6 +338,7 @@ class MainWindow(QMainWindow):
         self.history.set_error_color(self.accents.error)
         for combo in self.refs.values():
             self._style_headings(combo)  # Their colours come from the active theme.
+        self.sources_tab.restyle()
         self._repolish(self.status)
         if save:
             self.save_settings()
@@ -344,6 +373,7 @@ class MainWindow(QMainWindow):
                              ("gldc", "gldc_ref")):
             self.inputs_form.setRowVisible(self.ref_rows[source], name in visible)
         self.inputs_form.setRowVisible(self.base_image, "base_image" in visible)
+        self.sources_tab.set_enabled(self.build_type.currentData() == controller.FULL_IMAGE)
 
     # Actions -------------------------------------------------------------
 
@@ -497,6 +527,12 @@ class MainWindow(QMainWindow):
     def _show_build_compatibility(self, result, image):
         if result["status"] == "warning" and self.session.active:
             self.set_status(f"Building {image}… Warning: {result['message']}", error=True)
+
+    def refresh_sources(self):
+        """Show the Sources tab and reload all three lists, bypassing the cache (PRD B6)."""
+        self.sources_tab.stale.clear()  # Showing the tab must not load them a first time.
+        self.tabs.setCurrentWidget(self.sources_tab)
+        self.sources_tab.reload_all(refresh=True)
 
     def _browse_kos_path(self):
         directory = QFileDialog.getExistingDirectory(
