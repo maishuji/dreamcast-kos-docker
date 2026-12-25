@@ -42,14 +42,14 @@ Use option 3.
   repository table, checked by a test. An unknown origin name fails the build.
 - **Build arguments:** `kos_origin`, `kosports_origin` and `gldc_origin`,
   default `auto`. The recipe calls:
-  - `source_build.py checkout-source <kos|kos-ports> <origin> <ref> <path>`,
+  - `source_build.py checkout-source <kos|kos_ports> <origin> <ref> <path>`,
     which resolves and prints the repository before fetching;
   - `source_build.py prepare-gldc <ports> <origin> <ref>`, which passes the
     resolved repository to both GLdc paths: the per-port Makefile path
     (`override GIT_REPOSITORY`) and the `recipe.mk` path (`libGL_GIT_REPO`).
     Both selection files store the repository.
 - **Verification:** the build record stores the requested and resolved origin
-  of each source. After the build, the host compares the repository recorded
+  of each source. With `--metadata-file`, the host compares the repository recorded
   in the image's `sources.json` with the resolved one, as it already compares
   commits.
 - **Catalog entries:** entries gain `origin` and a `release` kind next to the
@@ -62,8 +62,8 @@ Use option 3.
   request. GLdc stops listing the fork's `master` branch.
 - **Image tags:** KOS and kos-ports release refs join `master` and snapshots
   as readable names. The `-r<digest>` input stays the three refs, so existing
-  tags do not change; origins are added to it only when an explicit origin
-  differs from the `auto` result.
+  tags do not change; the resolved origins are added to it only when an
+  explicit origin differs from the `auto` result.
 - **Compatibility check:** a separate network call after the offline plan,
   reading raw files (not the API) from each resolved repository. It only warns.
 

@@ -122,7 +122,8 @@ def full_image_tag(spec):
     explicit = any(origin != "auto" and origin != sources.resolve_origin(ref)
                    for _name, ref, origin in spec.selections())
     if explicit:
-        digest_input = [list(refs), [origin for _n, _r, origin in spec.selections()]]
+        resolved = spec.resolved_origins()
+        digest_input = [list(refs), [resolved[name] for name, _r, _o in spec.selections()]]
         digest = hashlib.sha256(json.dumps(digest_input).encode("utf-8")).hexdigest()[:12]
         tag += "-r" + digest
     elif not all(readable):

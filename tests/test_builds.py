@@ -112,6 +112,11 @@ class BuildPlanTests(unittest.TestCase):
         self.assertEqual(builds.full_image_tag(auto), "16.2.0-latest")
         self.assertRegex(builds.full_image_tag(fork), r"^16\.2\.0-latest-r[0-9a-f]{12}$")
         self.assertIn("kos_origin=fork", builds.plan_full_image(fork, Path("/c")).command)
+        # The digest covers resolved origins: the same repositories give the same tag.
+        self.assertEqual(builds.full_image_tag(replace(fork, kos_ports_origin="original")),
+                         builds.full_image_tag(fork))
+        self.assertNotEqual(builds.full_image_tag(replace(fork, gldc_origin="fork")),
+                            builds.full_image_tag(fork))
         self.assertEqual(fork.repositories()["kos"], defaults.REPOSITORIES["kos"]["fork"])
         with self.assertRaisesRegex(click.BadParameter, "must be one of"):
             builds.plan_full_image(replace(auto, gldc_origin="elsewhere"), Path("/c"))
