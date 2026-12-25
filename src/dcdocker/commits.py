@@ -32,7 +32,7 @@ BRANCH_TTL = 5 * 60  # master and other branches.
 MISSING_TTL = 60  # Unknown refs, kept in memory only.
 CACHE_VERSION = 1
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
-SHORT_SHA = re.compile(r"[0-9a-f]{1,39}")
+SHORT_SHA = re.compile(r"[0-9a-f]{7,39}")
 # Unit/record separators keep any subject or body parseable.
 LOG_FORMAT = "%H%x1f%cI%x1f%aI%x1f%an%x1f%P%x1f%s%x1f%b%x1e"
 EMPTY_HINT = "Choose or type a ref above to see its newest commits."
@@ -200,9 +200,13 @@ def parse_log(text):
 
 def run_git(args, cwd=None):
     """Run Git without prompts, in English, bounded by the request timeout."""
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
-    return subprocess.run(["git", "-c", "credential.helper=", *args], cwd=cwd,
-                          env=environment, capture_output=True, text=True, check=False,
+    # GIT_TERMINAL_PROMPT alone still lets an askpass program open a dialog.
+    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true",
+                   "SSH_ASKPASS": "true", "GIT_SSH_COMMAND": "ssh -oBatchMode=yes",
+                   "LC_ALL": "C"}
+    return subprocess.run(["git", "-c", "credential.helper=", "-c", "core.askPass=true",
+                           *args], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, check=False,
                           timeout=defaults.REQUEST_TIMEOUT)
 
 
@@ -214,6 +218,9 @@ def _fetch_error(stderr, repository, ref):
                            "Check the spelling or use Discover.", missing=True)
     if "could not read Username" in stderr or "Repository not found" in stderr:
         return CommitError(f"The repository {label} was not found, or it is private.")
+    if match := re.search(r"The requested URL returned error: (\d+)", stderr):
+        return CommitError(f"{urlsplit(repository).hostname} refused the request "
+                           f"(HTTP {match[1]}). Try again later.")
     if any(text in stderr for text in ("Could not resolve host", "unable to access",
                                        "Failed to connect")):
         return CommitError(f"Could not reach {urlsplit(repository).hostname}. "
@@ -270,12 +277,17 @@ def _read_disk(key, source):
         data = json.loads(_disk_path(key).read_text(encoding="utf-8"))
         if data["version"] != CACHE_VERSION or data["key"] != key:
             return None
+        if any(not isinstance(item.get("parents"), list) for item in data["commits"]):
+            return None
         found = tuple(Commit(**{**item, "parents": tuple(item["parents"])})
                       for item in data["commits"])
         if any(not isinstance(value, str) for commit in found
                for value in (commit.sha, commit.committed, commit.authored, commit.author,
                              commit.subject, commit.body, *commit.parents)):
             return None
+        for commit in found:  # Bad dates would fail later, on the UI thread.
+            _parse_date(commit.committed)
+            _parse_date(commit.authored)
         return CommitList(source, data["ref"], data["origin"], data["repository"],
                           int(data["count"]), found, float(data["fetched_at"]))
     except (OSError, TypeError, ValueError, KeyError):
@@ -310,7 +322,7 @@ def _cached(key, source, ttl, now):
     if entry is not None:
         if isinstance(entry, CommitError):
             if now < entry.expires_at:
-                raise entry
+                raise CommitError(str(entry), missing=True)
         elif _fresh(entry.fetched_at, ttl, now):
             return entry
     stored = _read_disk(key, source)
@@ -328,7 +340,9 @@ def _fallback(error, key, source, now):
         with _LOCK:
             _MEMORY[key] = error
         raise error
-    stored = _read_disk(key, source)
+    with _LOCK:
+        remembered = _MEMORY.get(key)
+    stored = remembered if isinstance(remembered, CommitList) else _read_disk(key, source)
     if stored is None:
         raise error
     fetched = datetime.fromtimestamp(stored.fetched_at).astimezone().isoformat()

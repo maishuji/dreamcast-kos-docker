@@ -29,14 +29,22 @@ COMMIT_ROLE = Qt.ItemDataRole.UserRole + 2
 DEBOUNCE_MS = 600
 
 
-def muted_color(background_role=QPalette.ColorRole.Base):
-    """The theme's placeholder grey over ``background_role``, kept at 4.5:1 contrast."""
+def muted_color(*background_roles):
+    """The theme's placeholder grey, kept at 4.5:1 contrast on every given background.
+
+    Defaults to the list's two row colours, Base and AlternateBase.
+    """
     palette = QApplication.palette()
     roles = QPalette.ColorRole
-    background = palette.color(background_role).name()
+    backgrounds = [palette.color(role).name()
+                   for role in background_roles or (roles.Base, roles.AlternateBase)]
     placeholder = palette.color(roles.PlaceholderText)
-    muted = themes.mix(background, placeholder.name(), placeholder.alphaF())
-    return QColor(themes.readable_muted(muted, palette.color(roles.Text).name(), background))
+    muted = themes.mix(backgrounds[0], placeholder.name(), placeholder.alphaF())
+    text = palette.color(roles.Text).name()
+    # Each step only moves toward the text colour, so it never undoes the previous one.
+    for background in backgrounds:
+        muted = themes.readable_muted(muted, text, background)
+    return QColor(muted)
 
 
 def tooltip(commit):
@@ -179,8 +187,7 @@ class SourcePanel(QFrame):
         self.scrollbar = QScrollBar(Qt.Orientation.Vertical)
         inner = self.view.verticalScrollBar()
         inner.rangeChanged.connect(self._sync_range)
-        self.view.geometry_updated.connect(
-            lambda: self._sync_range(inner.minimum(), inner.maximum()))
+        self.view.geometry_updated.connect(self._sync_page)
         # setValue emits only on change, so the two bars cannot loop.
         inner.valueChanged.connect(self.scrollbar.setValue)
         self.scrollbar.valueChanged.connect(inner.setValue)
@@ -211,6 +218,10 @@ class SourcePanel(QFrame):
         column.addLayout(body, 1)
         # About four rows stay visible however the splitter is dragged (PRD L2).
         self.view.setMinimumHeight(self.view.fontMetrics().height() * 6)
+
+    def _sync_page(self):
+        inner = self.view.verticalScrollBar()
+        self._sync_range(inner.minimum(), inner.maximum())
 
     def _sync_range(self, minimum, maximum):
         inner = self.view.verticalScrollBar()
@@ -268,6 +279,7 @@ class SourcePanel(QFrame):
         self.show_identity(self.ref)
         message, is_error = commits.check_ref(self.ref)
         if message:
+            self._pending_refresh = False
             self._clear_rows()
             self.show_message(message, error=is_error)
             return

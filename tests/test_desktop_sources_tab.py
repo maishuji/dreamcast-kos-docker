@@ -3,6 +3,8 @@
 # pylint: disable=missing-function-docstring
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -176,6 +178,31 @@ class SourcesTabTests(unittest.TestCase):  # pylint: disable=too-many-public-met
         self.assertTrue(panel.view.isEnabled())
         self.assertEqual(self.fetch.calls[-1], ("kos", "master", 25, True))
 
+    def test_clearing_the_field_drops_a_pending_reload(self):
+        tasks = DeferredTasks()
+        tab = self.make_tab(tasks)
+        tab.set_ref("kos", "master", immediate=True)
+        tab.reload_all(refresh=True)  # Queued behind the running fetch.
+        tab.set_ref("kos", "", immediate=True)
+        tasks.finish()
+        tab.set_ref("kos", "25DEC26", immediate=True)
+        tasks.finish()
+        self.assertEqual(self.fetch.calls[-1], ("kos", "25DEC26", 25, False))
+
+    def test_destroying_a_panel_prints_no_errors(self):
+        """Signals fired during destruction must not touch deleted scrollbars."""
+        code = ("import os; os.environ['QT_QPA_PLATFORM'] = 'offscreen'\n"
+                "from PySide6.QtCore import QCoreApplication, QEvent\n"
+                "from PySide6.QtWidgets import QApplication\n"
+                "application = QApplication([])\n"
+                "from dcdocker.desktop import sources_tab\n"
+                "tab = sources_tab.SourcesTab(lambda *a: None, lambda *a: None)\n"
+                "tab.show(); application.processEvents(); tab.deleteLater()\n"
+                "QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)\n")
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                check=True, timeout=60)
+        self.assertNotIn("Error", result.stderr)
+
     def test_errors_show_in_the_panel_and_the_tab_title(self):
         tab = self.make_tab()
         titles = []
@@ -230,8 +257,9 @@ class SourcesTabTests(unittest.TestCase):  # pylint: disable=too-many-public-met
         self.assertFalse(model.item(2, 2).font().bold())
         self.assertIsNone(model.item(0, 2).data(Qt.ItemDataRole.ForegroundRole))
         grey = model.item(1, 2).foreground().color().name()
-        base = QApplication.palette().color(QPalette.ColorRole.Base).name()
-        self.assertGreaterEqual(themes.contrast(grey, base), 4.5)
+        for role in (QPalette.ColorRole.Base, QPalette.ColorRole.AlternateBase):
+            background = QApplication.palette().color(role).name()
+            self.assertGreaterEqual(themes.contrast(grey, background), 4.5)
         self.assertIn("Merge commit", model.item(1, 2).toolTip())
         fixed = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
         self.assertEqual(model.item(0, 1).font().family(), fixed)

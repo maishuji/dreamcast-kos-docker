@@ -230,6 +230,56 @@ class CommitTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
             path.write_text("{not json", encoding="utf-8")
         self.assertEqual(len(self.fetch()[1].fetches), 1)
 
+    def test_git_never_prompts_for_credentials(self):
+        with patch("dcdocker.commits.subprocess.run") as run:
+            commits.run_git(["fetch", "x"])
+        options = run.call_args.kwargs
+        self.assertEqual(options["env"]["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(options["env"]["GIT_ASKPASS"], "true")
+        self.assertEqual(options["env"]["SSH_ASKPASS"], "true")
+        self.assertIn("BatchMode=yes", options["env"]["GIT_SSH_COMMAND"])
+        self.assertIs(options["stdin"], subprocess.DEVNULL)
+        self.assertIn("core.askPass=true", run.call_args.args[0])
+
+    def test_http_errors_are_not_connection_errors(self):
+        stderr = "fatal: unable to access 'x': The requested URL returned error: 429\n"
+        with self.assertRaises(commits.CommitError) as caught:
+            self.fetch(git=FakeGit(fetch_error=stderr))
+        self.assertEqual(str(caught.exception),
+                         "github.com refused the request (HTTP 429). Try again later.")
+
+    def test_short_hex_names_are_fetched_like_branches(self):
+        self.assertEqual(commits.check_ref("cafe"), ("", False))
+        self.assertEqual(len(self.fetch(ref="cafe")[1].fetches), 1)
+
+    def test_cached_unknown_ref_raises_a_fresh_error(self):
+        missing = FakeGit(fetch_error="fatal: couldn't find remote ref NOPE99\n")
+        with self.assertRaises(commits.CommitError):
+            self.fetch(ref="NOPE99", git=missing)
+        raised = []
+        for _attempt in range(2):
+            with self.assertRaises(commits.CommitError) as caught:
+                self.fetch(ref="NOPE99", git=FakeGit())
+            raised.append(caught.exception)
+        self.assertIsNot(raised[0], raised[1])
+        self.assertTrue(raised[1].missing)
+
+    def test_failed_reload_falls_back_to_the_memory_copy(self):
+        with patch("dcdocker.commits._write_disk"):  # A read-only cache directory.
+            self.fetch(ref="master")
+        offline = FakeGit(fetch_error="fatal: unable to access: Could not resolve host: x")
+        result, _git = self.fetch(ref="master", git=offline, refresh=True)
+        self.assertEqual(result.newest.sha, SHA_A)
+        self.assertIn("Showing the copy fetched just now.", result.offline)
+
+    def test_disk_copy_with_bad_dates_is_ignored(self):
+        self.fetch()
+        commits.clear_memory_cache()
+        for path in self.cache.glob("dcdocker/commits-*.json"):
+            path.write_text(path.read_text(encoding="utf-8").replace(
+                "2026-12-25T07:07:00+00:00", "yesterday"), encoding="utf-8")
+        self.assertEqual(len(self.fetch()[1].fetches), 1)
+
     def test_web_links(self):
         self.assertEqual(commits.commit_url("https://github.com/o/r.git", SHA_A),
                          f"https://github.com/o/r/commit/{SHA_A}")
