@@ -50,6 +50,15 @@ class ServicePlanTests(unittest.TestCase):
         self.assertEqual(result["plan"]["image"], expected.image)
         self.assertEqual(result["plan"]["command"], list(expected.command))
         self.assertEqual(result["base_image"], "maishuji/dc-chain:16.2.0")
+        self.assertEqual(result["sources"]["kos"], {
+            "ref": "master", "origin": "original",
+            "repository": "https://github.com/KallistiOS/KallistiOS.git"})
+        self.assertEqual(result["sources"]["kos_ports"]["origin"], "fork")
+        forked = service.plan_build({**payload, "kos_origin": "fork"})
+        self.assertEqual(forked["sources"]["kos"]["origin"], "fork")
+        self.assertIn("kos_origin=fork", forked["plan"]["command"])
+        with self.assertRaises(service.ServiceInputError):
+            service.plan_build({**payload, "gldc_origin": "github"})
         json.dumps(result)
 
     def test_preview_has_no_external_operations(self):

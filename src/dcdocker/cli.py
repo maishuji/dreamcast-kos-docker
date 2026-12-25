@@ -236,6 +236,14 @@ def toolchain_command(**options):
     type=SnapshotRefType("gldc"),
     help="GLdc branch, tag or full commit; skip its discovery menu",
 )
+@click.option("--kos-origin", type=click.Choice(defaults.ORIGIN_CHOICES), default="auto",
+              show_default=True,
+              help="KOS repository: original, fork, or auto (master and vX.Y.Z releases "
+                   "from the original, other refs from the fork)")
+@click.option("--kos-ports-origin", type=click.Choice(defaults.ORIGIN_CHOICES), default="auto",
+              show_default=True, help="kos-ports repository, as for --kos-origin")
+@click.option("--gldc-origin", type=click.Choice(defaults.ORIGIN_CHOICES), default="auto",
+              show_default=True, help="GLdc repository, as for --kos-origin")
 @click.option("--base-image", help="Complete base reference, overriding the default base selection")
 @click.option("--image-tag", help="Override the output image tag")
 @click.option("--metadata-file", type=click.Path(path_type=Path, dir_okay=False),
@@ -283,6 +291,8 @@ def select_full_image(options):
     spec = builds.FullImageBuild(
         namespace=options["username"], profile=options["profile"], gdb=options["gdb"],
         base_image=options["base_image"], image_tag=options["image_tag"],
+        kos_origin=options["kos_origin"], kos_ports_origin=options["kos_ports_origin"],
+        gldc_origin=options["gldc_origin"],
         **{name: "master" if value is None else value for name, value in refs.items()},
     )
     # Validate all explicit data before menus, HTTP, resource extraction or Docker.
@@ -304,7 +314,11 @@ def show_full_image(spec, plan):
     """Report the authoritative base separately from the output namespace and tag."""
     print(f"Output image: {plan.image}")
     print(f"Base image: {builds.full_image_base(spec)}")
-    print(f"KOS: {spec.kos_ref}; kos-ports: {spec.kos_ports_ref}; GLdc: {spec.gldc_ref}")
+    repositories = spec.repositories()
+    for name, label, ref in (("kos", "KOS", spec.kos_ref),
+                             ("kos_ports", "kos-ports", spec.kos_ports_ref),
+                             ("gldc", "GLdc", spec.gldc_ref)):
+        print(f"{label}: {ref} from {repositories[name]}")
     print(f"GDB requested: {spec.gdb}")
     if spec.base_image is not None and spec.gdb:
         print("Custom base is used unchanged; its GDB contents have not been verified.")

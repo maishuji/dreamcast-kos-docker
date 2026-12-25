@@ -17,7 +17,7 @@ The Docker image includes several key components:
 - **mkdcdisc**: A tool to create a CDI image.
   - [mkdcdisc GitLab](https://gitlab.com/simulant/mkdcdisc)
 
-*Note:* The repositories used in the Dockerfiles are forks of the original repositories listed above, as release tags are required to select specific snapshots.
+*Note:* `master` and release tags such as `v2.2.2` are built from the original repositories listed above. Dated snapshots (`25DEC26`, GLdc `release/25DEC26`) and other branches or commits come from forks that publish those snapshots: `maishuji/KallistiOS`, `maishuji/kos-ports` and `quentin.cartier.dev/GLdc`. See [Source repositories](#source-repositories).
 
 ---
 
@@ -332,6 +332,7 @@ uv run --locked --no-dev dcdocker build kos-image -u yourname --kos-ports-ref fe
 | `--kos-ref` | For automation | KOS branch, tag or full 40-character commit ID; skips its source menu and discovery request. |
 | `--kos-ports-ref`, `--kos-ports-branch` | For automation | kos-ports branch, tag or full 40-character commit ID; skips its source menu and discovery request. |
 | `--gldc-ref` | For automation | GLdc branch, tag or full 40-character commit ID; skips its source menu and discovery request. |
+| `--kos-origin`, `--kos-ports-origin`, `--gldc-origin` | No | Repository of that source: `original`, `fork` or `auto` (default). See [Source repositories](#source-repositories). |
 | `--base-image` | No | Complete base reference, including registry/port, tag or digest. Conflicts with an explicitly supplied `--toolchain-tag`, `--profile`, or `-p`. |
 | `--image-tag` | For untagged/digest-only custom bases | Output tag override; independent of the base tag. |
 | `--non-interactive` | No | Require all three refs and execute without reading stdin or confirming. |
@@ -360,7 +361,19 @@ Enter the **number** beside each choice when prompted:
 3. **GLdc:** choose one of the fetched `release/` branches or `master`.
 4. **Confirmation:** review the selected versions and the printed Docker command. Enter `1` for **Yes** to build or `2` for **No** to cancel. Cancellation exits with status 1.
 
-The snapshot menus use the forks configured in [`src/dcdocker/defaults.py`](src/dcdocker/defaults.py): `maishuji/KallistiOS`, `maishuji/kos-ports`, and `quentin.cartier.dev/GLdc`. Years come from uppercase `DDMONYY` tags, interpreting `YY` as 2000–2099; unrelated tag names do not create year choices. An empty tag catalog offers only the explicit `master (branch)` choice. GLdc lists only discovered `master` and `release/` branches, `master` first and then the newest release. The GUIs and `dcdocker list snapshots` use the same order. `master` selects the repository's moving branch, so later builds can use different source revisions.
+#### Source repositories
+
+Each source is fetched from its original repository or from a fork, both configured in [`src/dcdocker/defaults.py`](src/dcdocker/defaults.py):
+
+| Source | Original | Fork |
+| --- | --- | --- |
+| KOS | `KallistiOS/KallistiOS` | `maishuji/KallistiOS` |
+| kos-ports | `KallistiOS/kos-ports` | `maishuji/kos-ports` |
+| GLdc | `simulant/GLdc` (GitLab) | `quentin.cartier.dev/GLdc` (GitLab) |
+
+With the default origin `auto`, `master` and release tags (`vX.Y.Z`) come from the original, and every other ref (dated snapshots, branches, commit IDs) from the fork. `--kos-origin`, `--kos-ports-origin` and `--gldc-origin` choose `original` or `fork` explicitly, for example `--kos-origin original` to rebuild a commit recorded from an original `master` build. The build summary and the desktop preview show each source's repository, and the build fails if the image was built from another one.
+
+The snapshot menus list the forks' dated snapshots. Years come from uppercase `DDMONYY` tags, interpreting `YY` as 2000–2099; unrelated tag names do not create year choices. An empty tag catalog offers only the explicit `master (branch)` choice. GLdc lists only discovered `master` and `release/` branches, `master` first and then the newest release. The GUIs and `dcdocker list snapshots` use the same order. `master` selects the repository's moving branch, so later builds can use different source revisions.
 
 On a terminal, only omitted refs are prompted for. Without a terminal, all three refs are required, plus `--non-interactive` or `--yes` to execute. `--yes` skips confirmation but does not choose missing refs. Dry-run always requires explicit refs and performs no source discovery or external execution, even on a terminal.
 
@@ -368,7 +381,7 @@ The printed Docker command uses an owned context that is removed after execution
 
 If discovery fails, the script reports the affected source and the connection, timeout, HTTP, or response-format problem and exits with status 1. A GLdc lookup with no matching branches also exits clearly. Discovery never silently selects `master` after a failure. Each catalog is fetched once per selection, with pages of up to 100 refs and a limit of 20 pages. GitHub Link and GitLab pagination headers are supported; full pages without headers trigger another page request. Duplicate refs are deduplicated, while repeated pages, invalid pagination and exhausted limits fail instead of offering incomplete results. Requests use a 30-second timeout; rate-limit responses (403/429) fail immediately without automatic retries or sleeps. Supply explicit refs to bypass discovery. EOF or Ctrl-C aborts without starting a build when entered at a prompt. Missing build-context files or Docker produce an actionable error instead of a traceback.
 
-`--kos-ports-branch` is passed unchanged to the existing Docker build argument `snapshot_kosports`. For a direct build, use `docker build --build-arg snapshot_kosports=feature/my-branch -t yourname/dc-kos-image:custom ./src/dcdocker/assets/kos-ready/`. Direct builds temporarily default to `fix/make-build-all-succeed` while [the upstream fix](https://github.com/maishuji/kos-ports/tree/fix/make-build-all-succeed) is under review; pass `--build-arg snapshot_kosports=master` to override it.
+`--kos-ports-branch` is passed unchanged to the existing Docker build argument `snapshot_kosports`. For a direct build, use `docker build --build-arg snapshot_kosports=feature/my-branch -t yourname/dc-kos-image:custom ./src/dcdocker/assets/kos-ready/`. Direct builds default every ref to `master`. The `kos_origin`, `kosports_origin` and `gldc_origin` build arguments accept `original`, `fork` or `auto` (default), with the same rule as the CLI; the recipe only builds the six repositories in the table above.
 
 **Selecting the base image:** the CLI resolves the default to `maishuji/dc-chain:<toolchain-tag>` or `maishuji/dc-chain-gdb:<toolchain-tag>` and passes that complete reference as Docker's `base_image` argument. The [Dockerfile](src/dcdocker/assets/kos-ready/Dockerfile) now uses `ARG base_image=maishuji/dc-chain:16.2.0` and `FROM ${base_image}`. Its old `dc_chain_version` argument has been removed. `--namespace` names only the output image.
 
@@ -479,14 +492,15 @@ The alternative [`kos-alpine/Dockerfile`](kos-alpine/Dockerfile) is retained as 
 
 ### Generated Image Tags
 
-The full-image command keeps the existing names for `master`, uppercase `DDMONYY` snapshots, and GLdc `release/DDMONYY` branches. It starts with the selected base tag, adds `gdb-` when requested, and uses `latest` for KOS `master`. Non-master ports and GLdc refs add `-kp` and `-gl` components.
+The full-image command keeps readable names for `master`, uppercase `DDMONYY` snapshots, GLdc `release/DDMONYY` branches, and KOS and kos-ports release tags (`vX.Y.Z`). It starts with the selected base tag, adds `gdb-` when requested, and uses `latest` for KOS `master`. Non-master ports and GLdc refs add `-kp` and `-gl` components.
 
-For other branch/tag combinations, refs are lowercased and unsupported tag characters such as `/` become `-`. A final `-r<12-hex>` SHA-256 discriminator derived from the three original refs distinguishes case changes and normalization collisions. This deliberately changes generated names for arbitrary branches; date snapshots and all-master names stay unchanged. The discriminator identifies requested names, not resolved commits.
+For other branch/tag combinations, refs are lowercased and unsupported tag characters such as `/` become `-`. A final `-r<12-hex>` SHA-256 discriminator derived from the three original refs distinguishes case changes and normalization collisions. This deliberately changes generated names for arbitrary branches; date snapshots and all-master names stay unchanged. The discriminator identifies requested names, not resolved commits. When an explicit origin differs from the `auto` result, for example `--kos-origin fork` with `master`, the discriminator also covers the three origins, so such a build never reuses the tag of the default one.
 
 | Base tag | KOS | kos-ports | GLdc | Generated output tag |
 | --- | --- | --- | --- | --- |
 | `16.2.0` | `master` | `master` | `master` | `16.2.0-latest` |
 | `16.2.0` | `01MAR25` | `01MAR25` | `release/01MAR25` | `16.2.0-01mar25-kp01mar25-gl01mar25` |
+| `16.2.0` | `v2.2.2` | `v2.2.2` | `master` | `16.2.0-v2.2.2-kpv2.2.2` |
 | `16.2.0` | `master` | `feature/my-branch` | `master` | `16.2.0-latest-kpfeature-my-branch-rc8a522861d62` |
 
 `--image-tag` replaces the entire generated tag. Tags use 1–128 ASCII letters, digits, underscores, dots or hyphens and must begin with a letter, digit or underscore. Oversized generated tags fail with guidance to set `--image-tag`; refs are never truncated for checkout. See [Docker image reference documentation](https://docs.docker.com/reference/cli/docker/image/tag/) for registry and repository naming.

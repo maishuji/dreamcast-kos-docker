@@ -120,6 +120,23 @@ MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
           "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 
 
+RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def resolve_origin(ref, origin="auto"):
+    """Return the origin a ref is fetched from (ADR-0006).
+
+    ``auto`` sends ``master`` and ``vX.Y.Z`` release tags to the original
+    repository and every other ref (dated snapshots, branches, commits) to the
+    fork, as before origins existed.
+    """
+    if origin not in defaults.ORIGIN_CHOICES:
+        raise click.BadParameter(f"origin must be one of {', '.join(defaults.ORIGIN_CHOICES)}")
+    if origin != "auto":
+        return origin
+    return "original" if ref == "master" or RELEASE_TAG.fullmatch(ref) else "fork"
+
+
 def snapshot_date(ref):
     """Return ``(year, month, day)`` for a DDMMMYY ref (``release/`` allowed), else None."""
     name = ref.removeprefix("release/")

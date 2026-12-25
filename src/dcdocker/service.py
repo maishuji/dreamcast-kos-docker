@@ -74,7 +74,16 @@ def _full_image_spec(payload):
         gdb=_boolean(payload, "gdb"),
         base_image=_optional_text(payload, "base_image"),
         image_tag=_optional_text(payload, "image_tag"),
+        kos_origin=_optional_text(payload, "kos_origin", "auto"),
+        kos_ports_origin=_optional_text(payload, "kos_ports_origin", "auto"),
+        gldc_origin=_optional_text(payload, "gldc_origin", "auto"),
     )
+
+
+def _full_image_sources(spec):
+    origins, repositories = spec.resolved_origins(), spec.repositories()
+    return {name: {"ref": ref, "origin": origins[name], "repository": repositories[name]}
+            for name, ref, _origin in spec.selections()}
 
 
 def full_image_inputs(payload):
@@ -127,6 +136,7 @@ def plan_build(payload):
                 "build_type": build_type,
                 "spec": asdict(spec),
                 "base_image": builds.full_image_base(spec),
+                "sources": _full_image_sources(spec),
                 "plan": _plan_payload(plan),
             }
         raise ServiceInputError("build_type must be 'dc-chain' or 'kos-image'")

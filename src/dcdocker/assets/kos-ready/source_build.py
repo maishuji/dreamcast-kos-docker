@@ -10,7 +10,30 @@ import tarfile
 import tempfile
 
 
-GLDC_REPOSITORY = "https://gitlab.com/quentin.cartier.dev/GLdc.git"
+# Keep in step with dcdocker.defaults.REPOSITORIES and sources.resolve_origin (ADR-0006);
+# a unit test compares them.
+_GITHUB, _GITLAB = "https://github.com/", "https://gitlab.com/"
+REPOSITORIES = {
+    "kos": {"original": _GITHUB + "KallistiOS/KallistiOS.git",
+            "fork": _GITHUB + "maishuji/KallistiOS.git"},
+    "kos_ports": {"original": _GITHUB + "KallistiOS/kos-ports.git",
+                  "fork": _GITHUB + "maishuji/kos-ports"},
+    "gldc": {"original": _GITLAB + "simulant/GLdc.git",
+             "fork": _GITLAB + "quentin.cartier.dev/GLdc.git"},
+}
+GLDC_REPOSITORY = REPOSITORIES["gldc"]["fork"]
+RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def resolve_repository(source, ref, origin):
+    """Map a source, ref and origin name to one of the fixed repositories."""
+    if source not in REPOSITORIES or origin not in ("auto", "original", "fork"):
+        raise ValueError(f"Unsupported source or origin: {source} {origin}")
+    if origin == "auto":
+        origin = "original" if ref == "master" or RELEASE_TAG.fullmatch(ref) else "fork"
+    url = REPOSITORIES[source][origin]
+    print(f"{source}: {ref} from the {origin} repository {url}", flush=True)
+    return url
 RECORD_DIRECTORY = Path("/usr/local/share/dcdocker")
 
 
@@ -123,7 +146,7 @@ def prepare_gldc_legacy(ports, ref, selection_file, repository=GLDC_REPOSITORY):
         output.write(f"\n# Pinned checkout prepared by dcdocker.\n"
                      f"override GIT_TAG := {commit}\n"
                      f"override GIT_REPOSITORY := {repository}\n")
-    save(selection_file, {"path": str(ports / "libGL/build" / name),
+    save(selection_file, {"path": str(ports / "libGL/build" / name), "repository": repository,
                           "requested_ref": ref, "commit": commit})
 
 
@@ -136,6 +159,8 @@ def record_gldc(selection_file, output, arch=None):
     source = observe(Path(selection["path"]), selection["requested_ref"])
     if source["commit"] != selection["commit"]:
         raise ValueError("GLdc build used a different commit than the prepared checkout")
+    if source["repository"] != selection.get("repository", source["repository"]):
+        raise ValueError("GLdc build used a different repository than the prepared checkout")
     save(output, source)
 
 
@@ -191,8 +216,13 @@ def main():
     action, *args = sys.argv[1:]
     if action == "checkout":
         checkout(*args)
+    elif action == "checkout-source":
+        source, origin, ref, destination = args
+        checkout(resolve_repository(source, ref, origin), ref, destination)
     elif action == "prepare-gldc":
-        prepare_gldc(Path(args[0]), args[1], RECORD_DIRECTORY / "gldc-selection.json")
+        ports, origin, ref = args
+        prepare_gldc(Path(ports), ref, RECORD_DIRECTORY / "gldc-selection.json",
+                     resolve_repository("gldc", ref, origin))
     elif action == "record-gldc":
         record_gldc(RECORD_DIRECTORY / "gldc-selection.json", RECORD_DIRECTORY / "gldc.json")
     elif action == "build-ports":

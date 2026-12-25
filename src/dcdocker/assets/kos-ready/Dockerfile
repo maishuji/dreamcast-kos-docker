@@ -4,9 +4,13 @@
 # Build Arguments
 ARG base_image=maishuji/dc-chain:16.2.0
 ARG snapshot_kos=master
-# Temporary default while the kos-ports master branch is not stable (build_all.sh broken)
-ARG snapshot_kosports=fix/make-build-all-succeed
+ARG snapshot_kosports=master
 ARG snapshot_gldc=master
+# Repository of each source: original, fork, or auto (master and vX.Y.Z releases
+# from the original repositories, every other ref from the forks; ADR-0006).
+ARG kos_origin=auto
+ARG kosports_origin=auto
+ARG gldc_origin=auto
 
 # Complete toolchain image reference: normal/GDB variant, custom registry, tag or digest.
 FROM ${base_image}
@@ -21,6 +25,11 @@ ENV SNAPSHOT_KOSPORTS=${snapshot_kosports}
 
 ARG snapshot_gldc
 ENV SNAPSHOT_GLDC=${snapshot_gldc}
+
+ARG kos_origin
+ARG kosports_origin
+ARG gldc_origin
+ENV KOS_ORIGIN=${kos_origin} KOSPORTS_ORIGIN=${kosports_origin} GLDC_ORIGIN=${gldc_origin}
 
 RUN echo "KOS: $SNAPSHOT_KOS " && \
     echo "KOSPORTS : $SNAPSHOT_KOSPORTS" && \
@@ -46,8 +55,8 @@ COPY source_build.py /usr/local/lib/dcdocker/source_build.py
 
 SHELL ["/bin/bash", "-c"]
 
-RUN python3 /usr/local/lib/dcdocker/source_build.py checkout \
-    https://github.com/maishuji/KallistiOS.git "$SNAPSHOT_KOS" /opt/toolchains/dc/kos
+RUN python3 /usr/local/lib/dcdocker/source_build.py checkout-source \
+    kos "$KOS_ORIGIN" "$SNAPSHOT_KOS" /opt/toolchains/dc/kos
 
 # Configuring environ.sh
 RUN cd /opt/toolchains/dc/kos && cp doc/environ.sh.sample ./environ.sh && \
@@ -55,11 +64,11 @@ RUN cd /opt/toolchains/dc/kos && cp doc/environ.sh.sample ./environ.sh && \
     make
 
 # Fetch once, including full commit IDs, then preserve submodule revisions.
-RUN python3 /usr/local/lib/dcdocker/source_build.py checkout \
-    https://github.com/maishuji/kos-ports "$SNAPSHOT_KOSPORTS" /opt/toolchains/dc/kos-ports && \
+RUN python3 /usr/local/lib/dcdocker/source_build.py checkout-source \
+    kos_ports "$KOSPORTS_ORIGIN" "$SNAPSHOT_KOSPORTS" /opt/toolchains/dc/kos-ports && \
     git -C /opt/toolchains/dc/kos-ports submodule update --init --recursive && \
     python3 /usr/local/lib/dcdocker/source_build.py prepare-gldc \
-    /opt/toolchains/dc/kos-ports "$SNAPSHOT_GLDC"
+    /opt/toolchains/dc/kos-ports "$GLDC_ORIGIN" "$SNAPSHOT_GLDC"
 
 # (optional)If you want to compile libraries individually. In that case,
 # you need to comment the build_all.sh call part
