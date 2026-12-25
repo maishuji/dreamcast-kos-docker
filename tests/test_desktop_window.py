@@ -48,7 +48,7 @@ def wait_until(condition, timeout=5):
 
 
 @unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")
-class WindowTests(unittest.TestCase):
+class WindowTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
     """Form, visibility, preview, discovery and settings."""
     @classmethod
     def setUpClass(cls):
@@ -210,6 +210,44 @@ class WindowTests(unittest.TestCase):
         self.assertIn("Found 3 kos refs", self.window.status.text())
         combo.activated.emit(2)
         self.assertEqual(combo.currentText(), "v2.2.2")
+
+
+    def test_preview_adds_the_compatibility_check_to_its_plan(self):
+        self.window.set_state(controller.FormState(
+            build_type=controller.FULL_IMAGE, namespace="me", kos_ref="v2.2.2",
+            kos_ports_ref="25DEC26"))
+        warning = {"status": "warning", "message": "needs KallistiOS v2.2.3"}
+        with patch.object(controller, "check_compatibility", return_value=warning):
+            self.window.preview()
+            self.assertTrue(wait_until(
+                lambda: "Compatibility" in self.window.plan.toPlainText()))
+        self.assertIn("needs KallistiOS v2.2.3", self.window.plan.toPlainText())
+        self.assertIn("Warning: needs KallistiOS v2.2.3", self.window.status.text())
+
+    def test_a_late_check_never_lands_on_a_newer_plan(self):
+        self.window.set_state(controller.FormState(build_type=controller.FULL_IMAGE,
+                                                   namespace="me"))
+        release = threading.Event()
+
+        def slow(_state):
+            release.wait(2)
+            return {"status": "ok", "message": "first check"}
+
+        with patch.object(controller, "check_compatibility", side_effect=slow):
+            self.window.preview()
+            self.window.plan.setPlainText("a newer plan")
+            release.set()
+            time.sleep(0.2)
+            QApplication.processEvents()
+        self.assertEqual(self.window.plan.toPlainText(), "a newer plan")
+
+    def test_toolchain_previews_make_no_check(self):
+        with patch.object(controller, "check_compatibility") as check:
+            self.window.preview()
+            time.sleep(0.1)
+            QApplication.processEvents()
+        check.assert_not_called()
+        self.assertNotIn("Compatibility", self.window.plan.toPlainText())
 
 
 class FakeSession:  # pylint: disable=too-many-instance-attributes

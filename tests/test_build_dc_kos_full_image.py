@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from click.testing import CliRunner
 
-from dcdocker import cli, defaults, docker, sources
+from dcdocker import builds, cli, defaults, docker, sources
 
 import build_dc_kos_full_image as full_image
 
@@ -21,6 +21,9 @@ class FullImageBuildTests(unittest.TestCase):  # pylint: disable=too-many-public
 
     def setUp(self):
         self.enterContext(patch.object(cli, "is_interactive", return_value=True))
+        # The compatibility check has its own tests; keep HTTP counts to discovery.
+        self.enterContext(patch.object(builds, "check_compatibility",
+                                       return_value=builds.Compatibility("ok", "stubbed")))
         self.contexts = []
         original_copy = sources.copy_resources
 

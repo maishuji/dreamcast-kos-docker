@@ -436,6 +436,44 @@ def cached_snapshot_entries(source, year=None):
     return newest_first([MASTER, *cached])
 
 
+def raw_file(repository, ref, path):
+    """Return a file's text from a GitHub repository at ``ref``, or None if absent.
+
+    Uses raw.githubusercontent.com, which is not counted against the API rate
+    limit shared with discovery (PRD C1).
+    """
+    name = repository.removeprefix("https://github.com/").removesuffix(".git")
+    url = f"https://raw.githubusercontent.com/{name}/{ref}/{path}"
+    try:
+        response = requests.get(url, timeout=defaults.REQUEST_TIMEOUT)
+    except requests.RequestException as error:
+        raise click.ClickException(f"could not read {path} ({error.__class__.__name__})") \
+            from error
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        raise click.ClickException(f"could not read {path} (HTTP {response.status_code})")
+    return response.text
+
+
+def kos_has_sysroot(repository, ref):
+    """Tell whether a KOS ref defines KOS_SYSROOT (KallistiOS v2.2.3 or newer)."""
+    for path in ("env/environ_base.sh", "environ_base.sh"):
+        text = raw_file(repository, ref, path)
+        if text is not None:
+            return "KOS_SYSROOT" in text
+    raise click.ClickException(f"no environ_base.sh at KOS {ref}")
+
+
+def ports_use_recipes(repository, ref):
+    """Tell whether a kos-ports ref uses recipe.mk ports (December 2026 and later)."""
+    if raw_file(repository, ref, "libGL/recipe.mk") is not None:
+        return True
+    if raw_file(repository, ref, "libGL/Makefile") is not None:
+        return False
+    raise click.ClickException(f"no libGL port at kos-ports {ref}")
+
+
 def list_toolchain_profiles(source_path):
     """List Dreamcast toolchain profile names from a KallistiOS checkout."""
     profile_directory = source_path / defaults.TOOLCHAIN_PROFILES

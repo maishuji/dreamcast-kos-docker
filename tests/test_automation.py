@@ -18,6 +18,10 @@ EXPLICIT = [item for flag in REF_FLAGS for item in (flag, "master")]
 class AutomationTests(unittest.TestCase):
     """Every combination of missing refs has an explicit prompt policy."""
 
+    def setUp(self):
+        self.enterContext(patch.object(builds, "check_compatibility",
+                                       return_value=builds.Compatibility("ok", "stubbed")))
+
     def test_all_ref_combinations(self):
         """Interactive builds ask only for omitted refs; automation requires all three."""
         for selected in product((False, True), repeat=3):

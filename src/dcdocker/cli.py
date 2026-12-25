@@ -286,6 +286,10 @@ def full_image_command(ctx, **options):
     with sources.ready_context() as build_context:
         plan = builds.plan_full_image(spec, build_context)
         show_full_image(spec, plan)
+        compatibility = builds.check_compatibility(spec)
+        if compatibility.status != "ok":
+            label = "Warning" if compatibility.status == "warning" else "Note"
+            click.echo(f"{label}: {compatibility.message}", err=True)
         if (options["non_interactive"] or options["yes"]
                 or prompt_choice("Do you want to continue ?", ["Yes", "No"]) == "Yes"):
             print("Running ...")
