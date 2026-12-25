@@ -163,7 +163,8 @@ url:
         content = self.root / f"GLdc-{commit}"
         content.mkdir(exist_ok=True)
         (content / "CMakeLists.txt").touch()
-        with tarfile.open(build / f"GLdc-{pinned}.tar.gz", "w:gz") as bundle:
+        with tarfile.open(build / f"GLdc-{pinned}.tar.gz", "w:gz", format=tarfile.PAX_FORMAT,
+                          pax_headers={"comment": commit}) as bundle:
             bundle.add(content, arcname=f"GLdc-{commit}")
 
     def test_recipe_ports_pin_gldc_through_version_override(self):
@@ -178,7 +179,11 @@ url:
         self.assertEqual(url, f"{self.repository.as_uri()}/-/archive/{self.initial}/"
                               f"GLdc-{self.initial}.tar.gz sha=")
         record = self.root / "gldc.json"
-        with self.assertRaisesRegex(ValueError, "different commit"):
+        with self.assertRaisesRegex(ValueError, "libGL is not installed"):
+            HELPER.record_gldc(selection, record, arch="dreamcast")
+        (ports / "libGL/build-dreamcast/1.1.1").mkdir(parents=True)
+        (ports / "libGL/build-dreamcast/1.1.1/.stamp_installed").touch()
+        with self.assertRaisesRegex(ValueError, "did not download the pinned archive"):
             HELPER.record_gldc(selection, record, arch="dreamcast")
         self.fake_recipe_build(ports, self.initial, self.initial)
         HELPER.record_gldc(selection, record, arch="dreamcast")
@@ -186,7 +191,7 @@ url:
         self.assertEqual((recorded["commit"], recorded["state"], recorded["requested_ref"]),
                          (self.initial, "clean", "snapshot"))
         self.fake_recipe_build(ports, "0" * 40, self.initial)
-        with self.assertRaisesRegex(ValueError, "does not contain"):
+        with self.assertRaisesRegex(ValueError, "holds commit 0{40}, not the prepared"):
             HELPER.record_gldc(selection, record, arch="dreamcast")
 
     def test_recipe_interface_changes_fail_instead_of_building_unpinned(self):

@@ -144,12 +144,17 @@ def observe_gldc_archive(selection, arch):
     ports, commit = Path(selection["ports"]), selection["commit"]
     build = ports / "libGL" / f"build-{arch}" / selection["version"]
     archive = build / f"GLdc-{commit}.tar.gz"
-    if not (build / ".stamp_installed").is_file() or not archive.is_file():
-        raise ValueError("GLdc build used a different commit than the prepared checkout")
+    if not (build / ".stamp_installed").is_file():
+        raise ValueError(f"libGL is not installed: {build / '.stamp_installed'} is missing")
+    if not archive.is_file():
+        raise ValueError(f"GLdc build did not download the pinned archive {archive.name}")
+    # GitLab serves `git archive` output, which stores the commit ID in the pax
+    # global header: content evidence, not just the name we asked for.
     with tarfile.open(archive) as bundle:
-        roots = {Path(name).parts[0] for name in bundle.getnames() if name}
-    if not all(root.startswith(f"GLdc-{commit}") for root in roots):
-        raise ValueError("GLdc archive does not contain the prepared commit")
+        archived = bundle.pax_headers.get("comment")
+    if archived != commit:
+        raise ValueError(f"GLdc archive holds commit {archived or 'unknown'}, "
+                         f"not the prepared {commit}")
     patched = (ports / "libGL/patches").is_dir() or (ports / "libGL/files").is_dir()
     return {"repository": selection["repository"], "requested_ref": selection["requested_ref"],
             "commit": commit, "dirty": patched, "state": "dirty" if patched else "clean",
