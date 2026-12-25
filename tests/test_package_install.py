@@ -86,6 +86,12 @@ def audit(event, args):
 sys.addaudithook(audit)
 
 def get(url, **kwargs):
+    if url.startswith('https://raw.githubusercontent.com/'):
+        # The compatibility check: unreadable files must only produce a note.
+        assert kwargs['timeout'] == 10
+        response = requests.Response()
+        response.status_code = 404
+        return response
     assert os.environ.get('DCDOCKER_ALLOW_DISCOVERY') == '1', 'Help attempted discovery'
     assert url.startswith('https://gitlab.com/api/v4/projects/')
     assert kwargs['timeout'] == 30
