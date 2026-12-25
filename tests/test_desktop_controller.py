@@ -56,17 +56,48 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
     def test_discover_profiles_uses_local_path_only_for_toolchains(self):
         with patch.object(service, "discover_profiles",
                           return_value=[{"name": "16.2.0"}]) as discover:
-            names = controller.discover_profiles(controller.FormState(kos_path="/srv/kos"))
+            found = controller.discover_profiles(controller.FormState(kos_path="/srv/kos"))
             controller.discover_profiles(controller.FormState(build_type="kos-image",
                                                               kos_path="/srv/kos"))
-        self.assertEqual(names, ["16.2.0"])
+        self.assertEqual(found, controller.Discovery(["16.2.0"]))
         self.assertEqual(discover.call_args_list[0].kwargs["kos_path"], "/srv/kos")
         self.assertIsNone(discover.call_args_list[1].kwargs["kos_path"])
 
     def test_discover_refs_labels_kind_and_keeps_ref(self):
         with patch.object(service, "discover_snapshots", return_value=[
                 {"source": "kos", "kind": "tag", "ref": "v2.1.0"}]):
-            self.assertEqual(controller.discover_refs("kos"), [("v2.1.0 (tag)", "v2.1.0")])
+            self.assertEqual(controller.discover_refs("kos").choices,
+                             [("v2.1.0 (tag)", "v2.1.0")])
+
+    def test_discover_bypasses_the_cache_so_new_tags_appear(self):
+        with (patch.object(service, "discover_snapshots", return_value=[]) as refs,
+              patch.object(service, "discover_profiles", return_value=[]) as profiles):
+            self.assertEqual(controller.discover_refs("kos").offline, "")
+            controller.discover_profiles(controller.FormState())
+        refs.assert_called_once_with("kos", refresh=True)
+        self.assertTrue(profiles.call_args.kwargs["refresh"])
+
+    def test_offline_discovery_falls_back_to_the_fresh_cache(self):
+        def discover(_source, refresh):
+            if refresh:
+                raise service.ServiceInputError("Could not fetch KallistiOS refs.")
+            return [{"source": "kos", "kind": "tag", "ref": "20DEC26"}]
+
+        with patch.object(service, "discover_snapshots", side_effect=discover):
+            found = controller.discover_refs("kos")
+        self.assertEqual(found.choices, [("20DEC26 (tag)", "20DEC26")])
+        self.assertIn("Could not fetch", found.offline)
+
+    def test_offline_without_cache_reports_the_live_error(self):
+        errors = iter([service.ServiceInputError("live failed"),
+                       service.ServiceInputError("cache refetch failed")])
+
+        def discover(_source, refresh):  # pylint: disable=unused-argument
+            raise next(errors)
+
+        with patch.object(service, "discover_snapshots", side_effect=discover):
+            with self.assertRaisesRegex(service.ServiceInputError, "live failed"):
+                controller.discover_refs("kos")
 
 
 class SettingsTests(unittest.TestCase):

@@ -248,7 +248,7 @@ class ThemeWindowTests(unittest.TestCase):
         window = self.make_window()
         window.set_state(controller.FormState(build_type=controller.FULL_IMAGE))
         window.show()
-        choices = [("master (branch)", "master")]
+        choices = controller.Discovery([("master (branch)", "master")])
         with (patch.object(controller, "discover_refs", return_value=choices),
               patch.object(window, "isActiveWindow", return_value=True),
               patch.object(window.refs["kos"], "showPopup") as popup):

@@ -151,8 +151,10 @@ build logs, and cancellation. Discovery and preview do not start Docker; Build
 starts one local job at a time. Closing the window during a build asks whether
 to cancel it, and quitting waits for Docker to stop.
 
-After **Discover**, the list of choices opens: `master` first, then snapshots
-newest first. The status bar at the bottom shows progress, the elapsed time of
+**Discover** always fetches the current list, so a tag you pushed a minute ago
+appears right away. If the network is down, it shows the list cached within the
+last hour and says so in the status bar. After Discover, the list of choices
+opens: `master` first, then snapshots newest first. The status bar at the bottom shows progress, the elapsed time of
 a running build, and errors; hover over a long message to read all of it. The
 **Build log** tab title shows whether the last build is running (`•`),
 succeeded (`✓`) or failed (`✕`).
@@ -245,7 +247,8 @@ dcdocker list snapshots kos --refresh
 
 The cache is keyed by the API endpoint and requested ref. Expired or corrupt
 entries are refreshed; failed requests are never cached, and stale results are
-not silently used after a failed refresh.
+not silently used after a failed refresh. The **Discover** buttons of the
+desktop app and the browser GUI always refresh.
 
 The optional final argument is a prefix filter and supports shell completion.
 After the catalog has been populated once, type a prefix and press Tab to see
