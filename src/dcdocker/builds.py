@@ -156,6 +156,36 @@ def plan_full_image(spec, build_context):
     return BuildPlan(image, command)
 
 
+@dataclass(frozen=True)
+class Compatibility:
+    """Result of the KOS / kos-ports compatibility check (PRD C1)."""
+
+    status: str  # "ok", "warning" or "unknown"
+    message: str
+
+
+def check_compatibility(spec):
+    """Warn when recipe.mk kos-ports meet a KOS without KOS_SYSROOT; never raise.
+
+    This reads two files over the network, so it runs after the offline plan,
+    never inside it, and only informs: the build may proceed either way.
+    """
+    repositories = spec.repositories()
+    try:
+        if not sources.ports_use_recipes(repositories["kos_ports"], spec.kos_ports_ref):
+            return Compatibility("ok", "kos-ports uses per-port Makefiles; any KOS works.")
+        if sources.kos_has_sysroot(repositories["kos"], spec.kos_ref):
+            return Compatibility("ok", "KOS provides KOS_SYSROOT for recipe.mk kos-ports.")
+    except click.ClickException as error:
+        return Compatibility("unknown", "Could not check KOS / kos-ports compatibility: "
+                                        f"{error.format_message()}. The build can still run.")
+    return Compatibility("warning", (
+        f"kos-ports {spec.kos_ports_ref} uses recipe.mk ports, which need KallistiOS "
+        f"v2.2.3 or newer, but KOS {spec.kos_ref} has no KOS_SYSROOT. The build will "
+        "fail after compiling KOS. Choose KOS master or a newer snapshot, or kos-ports "
+        "v2.2.2 or an older snapshot."))
+
+
 # pylint: disable-next=too-many-arguments
 def build_toolchain(spec, kos_path=None, *, kos_ref=None, metadata_file=None, runner=None,
                     git_runner=None):

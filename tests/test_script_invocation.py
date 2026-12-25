@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 
 script = sys.argv.pop(1)
 sys.argv[0] = script
-response = Mock(status_code=200, json=Mock(return_value=[{'name': 'master'}]))
+response = Mock(status_code=200, text='', json=Mock(return_value=[{'name': 'master'}]))
 
 def run_build(command, **kwargs):
     if command[:2] != ['docker', 'build']:

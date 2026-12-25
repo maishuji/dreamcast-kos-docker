@@ -437,7 +437,30 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.plan)
         self.save_settings()
         self.set_status("Plan ready. No Docker build has started.")
+        shown = self.plan.toPlainText()
+        self._check_compatibility(
+            state, lambda found: self._show_plan_compatibility(found, shown))
         return result
+
+    def _check_compatibility(self, state, on_result):
+        """Run the KOS / kos-ports check in the background (PRD C1); it never blocks."""
+        if state.build_type != controller.FULL_IMAGE:
+            return
+        self.run_task(lambda: controller.check_compatibility(state), on_result,
+                      lambda _message: None)
+
+    def _show_plan_compatibility(self, result, shown):
+        """Add the check to the plan it was run for and, when it warns, to the status bar."""
+        if self.plan.toPlainText() != shown:
+            return  # A newer preview or form change replaced that plan.
+        self.plan.appendPlainText(f"\nCompatibility\n  {result['message']}")
+        if result["status"] == "warning":
+            self.set_status(f"Warning: {result['message']}", error=True)
+
+    def _show_build_compatibility(self, result):
+        if result["status"] == "warning" and self.session.active:
+            self.set_status(f"{self.status.toolTip()} Warning: {result['message']}",
+                            error=True)
 
     def _browse_kos_path(self):
         directory = QFileDialog.getExistingDirectory(
@@ -462,6 +485,7 @@ class MainWindow(QMainWindow):
         self._set_building(True, snapshot["image"])
         self.set_status(f"Building {snapshot['image']}…")
         self.poll_timer.start()
+        self._check_compatibility(self.state(), self._show_build_compatibility)
         return snapshot
 
     def cancel_build(self):

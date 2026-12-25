@@ -144,6 +144,20 @@ def plan_build(payload):
         raise _service_error(error) from error
 
 
+def check_compatibility(payload):
+    """Return ``{"status", "message"}`` for a kos-image request (network, PRD C1).
+
+    ``status`` is ``ok``, ``warning`` or ``unknown``; it never blocks a build.
+    """
+    spec = full_image_inputs(payload)
+    try:
+        builds.plan_full_image(spec, Path("<packaged-context>"))
+    except click.ClickException as error:
+        raise _service_error(error) from error
+    result = builds.check_compatibility(spec)
+    return {"status": result.status, "message": result.message}
+
+
 def discover_profiles(*, kos_path=None, kos_ref=None, refresh=False):
     """Return profile names from a local checkout or the remote catalog."""
     if kos_path is not None and kos_ref is not None:

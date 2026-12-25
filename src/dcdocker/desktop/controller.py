@@ -88,6 +88,17 @@ def preview(state):
     return Preview(result["plan"]["image"], base, result["plan"]["display_command"], lines)
 
 
+def check_compatibility(state):
+    """Return the KOS / kos-ports check for a kos-image form, else None (network).
+
+    Call it off the UI thread. The result dict has ``status`` (ok, warning or
+    unknown) and ``message``; it never blocks a build (PRD C1).
+    """
+    if state.build_type != FULL_IMAGE:
+        return None
+    return service.check_compatibility(payload(state))
+
+
 @dataclass(frozen=True)
 class Discovery:
     """Discovered choices; ``offline`` holds the fetch error when they came from the cache."""

@@ -12,7 +12,7 @@ import click
 from click.testing import CliRunner
 import requests
 
-from dcdocker import cli, defaults, sources
+from dcdocker import builds, cli, defaults, sources
 
 
 def response(names, headers=None):
@@ -250,7 +250,9 @@ class DiscoveryTests(unittest.TestCase):  # pylint: disable=too-many-public-meth
                  response([]), response(["03MAR23"]), response(["release/04APR27"])]
         with patch.object(cli, "is_interactive", return_value=True), patch.object(
                 sources.requests, "get", side_effect=pages) as get, patch(
-                    "dcdocker.docker.execute_build") as build:
+                    "dcdocker.docker.execute_build") as build, patch(
+                    "dcdocker.builds.check_compatibility",
+                    return_value=builds.Compatibility("ok", "stubbed")):
             result = CliRunner().invoke(cli.main, ["build", "kos-image", "-u", "test"],
                                         input="3\n1\n2\n1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
