@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 
-from dcdocker import defaults, service
+from dcdocker import defaults, service, sources
 from dcdocker.desktop import themes
 
 
@@ -89,20 +89,21 @@ class Discovery:
     offline: str = ""
 
 
-def _live_or_cached(discover):
+def _live_or_cached(live, cached):
     """Fetch live so new tags appear at once, else fall back to a fresh cache entry.
 
     Clicking Discover is an explicit request for current data, so the one-hour
-    catalog cache must not hide a tag pushed minutes ago.  When the network is
-    down, a cache entry younger than the TTL is still shown, labeled as offline.
+    catalog cache must not hide a tag pushed minutes ago.  When the fetch fails,
+    a cache entry younger than the TTL is shown, labeled as offline.  The
+    fallback only reads the cache: it never makes a second network request.
     """
     try:
-        return discover(True), ""
+        return live(), ""
     except service.ServiceInputError as error:
-        try:
-            return discover(False), str(error)
-        except service.ServiceInputError:
-            raise error from None
+        values = cached()
+        if not values:
+            raise
+        return values, str(error)
 
 
 def discover_profiles(state):
@@ -111,17 +112,22 @@ def discover_profiles(state):
     Runs network or filesystem access; call it off the UI thread.
     """
     kos_path = state.kos_path.strip() if state.build_type == TOOLCHAIN else ""
-    entries, offline = _live_or_cached(
-        lambda refresh: service.discover_profiles(kos_path=kos_path or None, refresh=refresh))
-    return Discovery([entry["name"] for entry in entries], offline)
+    if kos_path:
+        names = [entry["name"] for entry in service.discover_profiles(kos_path=kos_path)]
+        return Discovery(names)
+    names, offline = _live_or_cached(
+        lambda: [entry["name"] for entry in service.discover_profiles(refresh=True)],
+        sources.cached_toolchain_profiles)
+    return Discovery(list(names), offline)
 
 
 def discover_refs(source):
     """Return ``(label, ref)`` choices for a source; call it off the UI thread."""
     entries, offline = _live_or_cached(
-        lambda refresh: service.discover_snapshots(source, refresh=refresh))
-    return Discovery([(f"{entry['ref']} ({entry['kind']})", entry["ref"]) for entry in entries],
-                     offline)
+        lambda: [(entry["kind"], entry["ref"])
+                 for entry in service.discover_snapshots(source, refresh=True)],
+        lambda: sources.cached_snapshot_entries(source))
+    return Discovery([(f"{ref} ({kind})", ref) for kind, ref in entries], offline)
 
 
 def config_path():
