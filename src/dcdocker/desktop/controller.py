@@ -82,20 +82,46 @@ def preview(state):
     return Preview(result["plan"]["image"], base, result["plan"]["display_command"])
 
 
-def discover_profiles(state, refresh=False):
+@dataclass(frozen=True)
+class Discovery:
+    """Discovered choices; ``offline`` holds the fetch error when they came from the cache."""
+    choices: list
+    offline: str = ""
+
+
+def _live_or_cached(discover):
+    """Fetch live so new tags appear at once, else fall back to a fresh cache entry.
+
+    Clicking Discover is an explicit request for current data, so the one-hour
+    catalog cache must not hide a tag pushed minutes ago.  When the network is
+    down, a cache entry younger than the TTL is still shown, labeled as offline.
+    """
+    try:
+        return discover(True), ""
+    except service.ServiceInputError as error:
+        try:
+            return discover(False), str(error)
+        except service.ServiceInputError:
+            raise error from None
+
+
+def discover_profiles(state):
     """Return profile names from the local checkout (toolchain) or the catalog.
 
     Runs network or filesystem access; call it off the UI thread.
     """
     kos_path = state.kos_path.strip() if state.build_type == TOOLCHAIN else ""
-    entries = service.discover_profiles(kos_path=kos_path or None, refresh=refresh)
-    return [entry["name"] for entry in entries]
+    entries, offline = _live_or_cached(
+        lambda refresh: service.discover_profiles(kos_path=kos_path or None, refresh=refresh))
+    return Discovery([entry["name"] for entry in entries], offline)
 
 
-def discover_refs(source, refresh=False):
+def discover_refs(source):
     """Return ``(label, ref)`` choices for a source; call it off the UI thread."""
-    entries = service.discover_snapshots(source, refresh=refresh)
-    return [(f"{entry['ref']} ({entry['kind']})", entry["ref"]) for entry in entries]
+    entries, offline = _live_or_cached(
+        lambda refresh: service.discover_snapshots(source, refresh=refresh))
+    return Discovery([(f"{entry['ref']} ({entry['kind']})", entry["ref"]) for entry in entries],
+                     offline)
 
 
 def config_path():

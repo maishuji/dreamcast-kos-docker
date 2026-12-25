@@ -127,10 +127,10 @@ class WindowTests(unittest.TestCase):
         threads = []
         release = threading.Event()
 
-        def discover(_state, refresh=False):  # pylint: disable=unused-argument
+        def discover(_state):
             threads.append(threading.current_thread())
             release.wait(2)
-            return ["16.2.0", "15.1.0"]
+            return controller.Discovery(["16.2.0", "15.1.0"])
 
         with patch.object(controller, "discover_profiles", side_effect=discover):
             self.window.discover_profiles()
@@ -172,7 +172,7 @@ class WindowTests(unittest.TestCase):
 
     def test_ref_choice_puts_the_ref_in_the_field(self):
         with patch.object(controller, "discover_refs",
-                          return_value=[("v2.1.0 (tag)", "v2.1.0")]):
+                          return_value=controller.Discovery([("v2.1.0 (tag)", "v2.1.0")])):
             self.window.discover_refs("kos")
             self.assertTrue(wait_until(lambda: self.window.refs["kos"].count() == 1))
         combo = self.window.refs["kos"]
@@ -184,6 +184,15 @@ class WindowTests(unittest.TestCase):
             self.window.discover_refs("gldc")
             self.assertTrue(wait_until(lambda: "offline" in self.window.status.text()))
         self.assertTrue(self.window.discover_ref_buttons["gldc"].isEnabled())
+
+    def test_cached_fallback_is_labeled_offline(self):
+        found = controller.Discovery([("20DEC26 (tag)", "20DEC26")], "Could not fetch refs.")
+        with patch.object(controller, "discover_refs", return_value=found):
+            self.window.discover_refs("kos")
+            self.assertTrue(wait_until(lambda: self.window.refs["kos"].count() == 1))
+        self.assertIn("Offline: showing the cached list", self.window.status.text())
+        self.assertIn("Could not fetch refs.", self.window.status.toolTip())
+        self.assertEqual(self.window.status.property("severity"), "error")
 
 
 class FakeSession:  # pylint: disable=too-many-instance-attributes

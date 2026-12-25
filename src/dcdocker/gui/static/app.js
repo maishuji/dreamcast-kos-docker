@@ -77,7 +77,7 @@ function fillOptions(listId, entries) {
 async function discoverProfiles() {
   setStatus("Discovering profiles...");
   try {
-    const entries = await api("/api/profiles");
+    const entries = await api("/api/profiles?refresh=1");
     fillOptions("profiles", entries);
     setStatus("Found " + entries.length +
       " profiles. Choose one or type a custom value.");
@@ -90,7 +90,7 @@ async function discoverSnapshots(button) {
   const source = button.dataset.source;
   setStatus("Discovering " + source + " refs...");
   try {
-    const entries = await api("/api/snapshots/" + encodeURIComponent(source));
+    const entries = await api("/api/snapshots/" + encodeURIComponent(source) + "?refresh=1");
     fillOptions(button.dataset.target, entries);
     setStatus("Found " + entries.length + " " + source + " refs.");
   } catch (error) {

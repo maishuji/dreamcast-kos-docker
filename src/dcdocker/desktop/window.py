@@ -369,9 +369,10 @@ class MainWindow(QMainWindow):
         state = self.state()
         self.set_status("Discovering profiles…")
 
-        def done(names):
-            self._fill(self.profile, [(name, name) for name in names])
-            self.set_status(f"Found {len(names)} profiles. Choose one or type a value.")
+        def done(found):
+            self._fill(self.profile, [(name, name) for name in found.choices])
+            self._report_discovery(found, f"Found {len(found.choices)} profiles. "
+                                          "Choose one or type a value.")
             self._open_choices(self.profile)
 
         self.run_task(lambda: controller.discover_profiles(state), done,
@@ -382,14 +383,23 @@ class MainWindow(QMainWindow):
         """Fill a source's ref choices from its snapshot catalog."""
         self.set_status(f"Discovering {source} refs…")
 
-        def done(choices):
-            self._fill(self.refs[source], choices)
-            self.set_status(f"Found {len(choices)} {source} refs. Newest first.")
+        def done(found):
+            self._fill(self.refs[source], found.choices)
+            self._report_discovery(found, f"Found {len(found.choices)} {source} refs. "
+                                          "Newest first.")
             self._open_choices(self.refs[source])
 
         self.run_task(lambda: controller.discover_refs(source), done,
                       lambda message: self.set_status(message, error=True),
                       self.discover_ref_buttons[source])
+
+    def _report_discovery(self, found, message):
+        """Say when the list is a cached copy because the live fetch failed."""
+        if found.offline:
+            self.set_status(f"Offline: showing the cached list (up to an hour old). "
+                            f"{message}\n{found.offline}", error=True)
+        else:
+            self.set_status(message)
 
     def _open_choices(self, combo):
         """Open a freshly filled list, unless the user moved on (PRD U5)."""
