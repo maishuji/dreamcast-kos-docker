@@ -174,8 +174,9 @@ def discover_refs(source):
     failed = [(group, message) for group, message in result["errors"].items() if message]
     for group, _message in failed:
         entries += sources.cached_group_entries(source, group)
+    names = {"releases": RELEASES_HEADING, "snapshots": SNAPSHOTS_HEADING}
     return Discovery(ref_choices(sources.newest_first(entries)),
-                     " ".join(message for _group, message in failed))
+                     " ".join(f"{names[group]}: {message}" for group, message in failed))
 
 
 def config_path():

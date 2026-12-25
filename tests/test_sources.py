@@ -111,11 +111,12 @@ class DiscoveryTests(unittest.TestCase):  # pylint: disable=too-many-public-meth
         with patch.object(sources.requests, "get", side_effect=get):
             entries, errors = sources.discover_entries("kos")
         self.assertEqual(entries, [("branch", "master"), ("tag", "25DEC26")])
-        self.assertIn("KallistiOS releases", errors["releases"])
+        self.assertIn("KallistiOS release refs", errors["releases"])
         self.assertIsNone(errors["snapshots"])
         with patch.object(sources.requests, "get",
                           side_effect=sources.requests.ConnectionError("offline")):
-            with self.assertRaisesRegex(click.ClickException, "releases.*KallistiOS refs"):
+            with self.assertRaisesRegex(click.ClickException,
+                                        "KallistiOS release refs.*KallistiOS snapshot refs"):
                 sources.discover_entries("kos")
             with self.assertRaisesRegex(click.ClickException, "GLdc"):
                 sources.discover_entries("gldc")

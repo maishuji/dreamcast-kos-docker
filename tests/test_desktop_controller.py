@@ -121,7 +121,7 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
         cached.assert_called_once_with("kos", "releases")
         self.assertEqual([value for _label, value in found.choices],
                          ["master", None, "v2.2.2", None, "25DEC26"])
-        self.assertIn("releases", found.offline)
+        self.assertTrue(found.offline.startswith("Original releases: Could not fetch"))
 
     def test_offline_without_cache_reports_the_live_error(self):
         with (patch.object(service, "discover_snapshots",
