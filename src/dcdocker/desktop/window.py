@@ -4,7 +4,9 @@ import threading
 import time
 
 from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QFontDatabase, QKeySequence
+from PySide6.QtGui import (
+    QAction, QActionGroup, QBrush, QFont, QFontDatabase, QKeySequence, QPalette,
+)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
@@ -33,6 +35,10 @@ def error_message(error):
 class _TaskSignals(QObject):
     done = Signal(object)
     failed = Signal(str)
+
+
+# Item data role marking a group heading row in a ref list (PRD R3).
+HEADING_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 def _run_task(function, signals):
@@ -302,6 +308,8 @@ class MainWindow(QMainWindow):
         for theme_name, action in self.theme_actions.items():
             action.setChecked(theme_name == self.appearance.name)
         self.history.set_error_color(self.accents.error)
+        for combo in self.refs.values():
+            self._style_headings(combo)  # Their colours come from the active theme.
         self._repolish(self.status)
         if save:
             self.save_settings()
@@ -417,13 +425,32 @@ class MainWindow(QMainWindow):
                 item = combo.model().item(combo.count() - 1)
                 item.setEnabled(False)
                 item.setSelectable(False)
-                font = item.font()
-                font.setBold(True)
-                item.setFont(font)
+                item.setData(True, HEADING_ROLE)
+        MainWindow._style_headings(combo)
         combo.setCurrentText(current)
         # Let the list be wider than the field, so labels are never cut off.
         view = combo.view()
         view.setMinimumWidth(view.sizeHintForColumn(0) + 2 * view.frameWidth() + 24)
+
+    @staticmethod
+    def _style_headings(combo):
+        """Draw group headings as muted section labels on a band, unlike the choices.
+
+        Grey small capitals on the window colour set them apart from the
+        selectable rows in every theme; called again after a theme change.
+        """
+        palette = QApplication.palette()
+        model = combo.model()
+        for row in range(combo.count()):
+            item = model.item(row)
+            if not item.data(HEADING_ROLE):
+                continue
+            font = QFont(combo.font())
+            font.setCapitalization(QFont.Capitalization.SmallCaps)
+            font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
+            item.setFont(font)
+            item.setForeground(QBrush(palette.color(QPalette.ColorRole.PlaceholderText)))
+            item.setBackground(QBrush(palette.color(QPalette.ColorRole.Window)))
 
     def preview(self):
         """Plan the build offline and show it (PRD F3)."""

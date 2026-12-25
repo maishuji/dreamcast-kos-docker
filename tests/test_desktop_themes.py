@@ -244,6 +244,25 @@ class ThemeWindowTests(unittest.TestCase):
         self.assertEqual(window.tabs.tabText(window.tabs.indexOf(window.build_panel)),
                          "Build log ✕")
 
+    def test_ref_list_headings_are_muted_and_follow_the_theme(self):
+        # pylint: disable-next=import-outside-toplevel
+        from PySide6.QtGui import QFont
+        from PySide6.QtCore import Qt  # pylint: disable=import-outside-toplevel
+        window = self.make_window()
+        combo = window.refs["kos"]
+        window._fill(combo, [("master (original)", "master"),  # pylint: disable=protected-access
+                             ("Original releases", None), ("v2.2.2 (release)", "v2.2.2")])
+        for name in ("dark", "cherry"):
+            window.apply_theme(name, save=False)
+            muted = QApplication.palette().color(QPalette.ColorRole.PlaceholderText)
+            heading, choice = combo.model().item(1), combo.model().item(2)
+            self.assertEqual(heading.foreground().color(), muted)
+            self.assertEqual(heading.background().color(),
+                             QApplication.palette().color(QPalette.ColorRole.Window))
+            self.assertEqual(heading.font().capitalization(), QFont.Capitalization.SmallCaps)
+            # Choices keep the default text colour.
+            self.assertEqual(choice.foreground().style(), Qt.BrushStyle.NoBrush)
+
     def test_discovery_shows_busy_and_opens_the_list(self):
         window = self.make_window()
         window.set_state(controller.FormState(build_type=controller.FULL_IMAGE))
