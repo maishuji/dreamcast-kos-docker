@@ -81,10 +81,10 @@ RUN rm -rf /opt/toolchains/dc/kos-ports/{libjimtcl,mruby,libmp3,liboggvorbisplay
 
 # Building kos-ports libraries and install them
 # You may not want that if you just need specific libraries
+# build-ports handles both kos-ports layouts: per-port Makefiles (utils/build-all.sh)
+# and recipe.mk ports (top-level make, KallistiOS v2.2.3+). Any failed port fails.
 RUN source /opt/toolchains/dc/kos/environ.sh && \
-    make -C /opt/toolchains/dc/kos-ports/libGL install && \
-    python3 /usr/local/lib/dcdocker/source_build.py record-gldc && \
-    /opt/toolchains/dc/kos-ports/utils/build-all.sh && \
+    python3 /usr/local/lib/dcdocker/source_build.py build-ports /opt/toolchains/dc/kos-ports && \
     python3 /usr/local/lib/dcdocker/source_build.py record
 
 # Remove broken example kgl

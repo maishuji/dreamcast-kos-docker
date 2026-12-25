@@ -4,9 +4,11 @@
 
 import importlib.util
 import json
+import os
 from functools import partial
 from pathlib import Path
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -135,6 +137,80 @@ class LocalRepositoryTests(unittest.TestCase):
                 self.assertEqual(HELPER.observe(path, ref)["commit"], expected)
         with self.assertRaises(subprocess.CalledProcessError):
             HELPER.checkout(self.repository.as_uri(), "absent", self.root / "failed")
+
+    def recipe_ports(self):
+        """A recipe.mk kos-ports tree (Dec 2026+) whose Makefile honors version_override.mk."""
+        ports = self.root / "recipe-ports"
+        (ports / "libGL").mkdir(parents=True)
+        (ports / "libGL/recipe.mk").write_text('''libGL_PORTVERSION =       1.1.1
+libGL_GIT_REPO =          https://gitlab.com/simulant/GLdc
+libGL_GIT_HASH =          d32a07cff0ce2954c8981b3e5092039e6e3b9776
+libGL_DOWNLOAD_URL =      ${libGL_GIT_REPO}/-/archive/${libGL_GIT_HASH}/GLdc-${libGL_GIT_HASH}.tar.gz
+libGL_DOWNLOAD_SHA256 =   deadbeef
+''', "utf-8")
+        (ports / "Makefile").write_text('''include libGL/recipe.mk
+$(if $(wildcard version_override.mk),$(eval include version_override.mk))
+url:
+	@echo "${libGL_DOWNLOAD_URL} sha=${libGL_DOWNLOAD_SHA256}"
+''', "utf-8")
+        return ports
+
+    def fake_recipe_build(self, ports, commit, pinned):
+        """Leave what kos-ports leaves after installing libGL from ``pinned``'s archive."""
+        build = ports / "libGL/build-dreamcast/1.1.1"
+        build.mkdir(parents=True, exist_ok=True)
+        (build / ".stamp_installed").touch()
+        content = self.root / f"GLdc-{commit}"
+        content.mkdir(exist_ok=True)
+        (content / "CMakeLists.txt").touch()
+        with tarfile.open(build / f"GLdc-{pinned}.tar.gz", "w:gz") as bundle:
+            bundle.add(content, arcname=f"GLdc-{commit}")
+
+    def test_recipe_ports_pin_gldc_through_version_override(self):
+        ports = self.recipe_ports()
+        self.advance()
+        selection = self.root / "selected.json"
+        self.assertEqual(HELPER.ports_format(ports), "recipe")
+        HELPER.prepare_gldc(ports, "snapshot", selection, self.repository.as_uri())
+        self.assertEqual(json.loads(selection.read_text("utf-8"))["commit"], self.initial)
+        url = subprocess.run(["make", "-s", "-C", str(ports), "url"], check=True, text=True,
+                             capture_output=True, timeout=20).stdout.strip()
+        self.assertEqual(url, f"{self.repository.as_uri()}/-/archive/{self.initial}/"
+                              f"GLdc-{self.initial}.tar.gz sha=")
+        record = self.root / "gldc.json"
+        with self.assertRaisesRegex(ValueError, "different commit"):
+            HELPER.record_gldc(selection, record, arch="dreamcast")
+        self.fake_recipe_build(ports, self.initial, self.initial)
+        HELPER.record_gldc(selection, record, arch="dreamcast")
+        recorded = json.loads(record.read_text("utf-8"))
+        self.assertEqual((recorded["commit"], recorded["state"], recorded["requested_ref"]),
+                         (self.initial, "clean", "snapshot"))
+        self.fake_recipe_build(ports, "0" * 40, self.initial)
+        with self.assertRaisesRegex(ValueError, "does not contain"):
+            HELPER.record_gldc(selection, record, arch="dreamcast")
+
+    def test_recipe_interface_changes_fail_instead_of_building_unpinned(self):
+        ports = self.recipe_ports()
+        (ports / "libGL/recipe.mk").write_text("libGL_PORTVERSION = 1.1.1\n"
+                                               "libGL_DOWNLOAD_URL = https://x/y.tar.gz\n")
+        with self.assertRaisesRegex(ValueError, "Unsupported libGL recipe"):
+            HELPER.prepare_gldc(ports, "master", self.root / "s.json", self.repository.as_uri())
+        with self.assertRaisesRegex(ValueError, "unsupported kos-ports layout"):
+            HELPER.ports_format(self.root)
+
+    def test_build_ports_runs_the_layout_specific_strict_build(self):
+        ports = self.recipe_ports()
+        calls = []
+        with (patch.object(HELPER, "make", side_effect=lambda *a: calls.append(a)),
+              patch.object(HELPER, "record_gldc", side_effect=lambda *a: calls.append("rec")),
+              patch.dict(os.environ, {"KOS_SYSROOT": "/sysroot"})):
+            HELPER.build_ports(ports, self.root / "s.json", self.root / "g.json")
+        self.assertEqual(calls, [("-C", str(ports), "libGL"), "rec",
+                                 ("-C", str(ports), "-k", "all_nested"),
+                                 ("-C", str(ports), "clean")])
+        with (patch.dict(os.environ, {"KOS_SYSROOT": ""}),
+              self.assertRaisesRegex(ValueError, "v2.2.3 or newer")):
+            HELPER.build_ports(ports, self.root / "s.json", self.root / "g.json")
 
     def test_gldc_port_compiles_seeded_checkout_without_updating_moved_branch(self):
         ports = self.root / "ports"
