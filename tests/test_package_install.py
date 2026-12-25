@@ -33,14 +33,19 @@ else:
         sys.exit(0)
     if args[0] == 'cp':
         captured = json.loads(Path(os.environ['DCDOCKER_CAPTURE']).read_text())
+        # Resolve repositories with the packaged image helper, as the real recipe does.
+        helper = {'__name__': 'source_build'}
+        exec(captured['files']['source_build.py'], helper)
+        values = dict(arg.split('=', 1) for arg in captured['args'] if '=' in arg)
         sources = {}
-        for name, key in (('kos', 'snapshot_kos'), ('kos_ports', 'snapshot_kosports'),
-                          ('gldc', 'snapshot_gldc')):
-            ref = next(arg.split('=', 1)[1] for arg in captured['args']
-                       if arg.startswith(key + '='))
+        for name, key, origin in (('kos', 'snapshot_kos', 'kos_origin'),
+                                  ('kos_ports', 'snapshot_kosports', 'kosports_origin'),
+                                  ('gldc', 'snapshot_gldc', 'gldc_origin')):
+            ref = values[key]
             sources[name] = {'requested_ref': ref, 'commit': 'c' * 40,
-                             'repository': 'https://example.org/source', 'path': '/source',
-                             'dirty': False, 'state': 'clean'}
+                             'repository': helper['resolve_repository'](
+                                 name, ref, values[origin]),
+                             'path': '/source', 'dirty': False, 'state': 'clean'}
         Path(args[-1]).write_text(json.dumps({'schema_version': 1, 'sources': sources}))
         sys.exit(0)
     if args[0] == 'rm':
