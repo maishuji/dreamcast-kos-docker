@@ -155,7 +155,7 @@ to cancel it, and quitting waits for Docker to stop.
 appears right away. If the network is down, it shows the list cached within the
 last hour and says so in the status bar. After Discover, the list of choices
 opens. It shows `master` (the original repository's moving branch) first, then
-two groups under their own headings, each newest first:
+two groups under grey headings, each newest first:
 
 - **Original releases:** release tags such as `v2.2.2` from the original
   KallistiOS and kos-ports repositories. They are long-lived and coarse.
