@@ -32,7 +32,10 @@ def run_build(command, **kwargs):
             assert (Path(command[-1]) / name).is_file()
     print('CAPTURED_BUILD=' + json.dumps(command))
 
-with patch('requests.get', return_value=response), patch('subprocess.run', side_effect=run_build):
+from dcdocker import builds
+ok = builds.Compatibility('ok', 'stubbed')
+with patch('requests.get', return_value=response), patch('subprocess.run', side_effect=run_build), \
+        patch.object(builds, 'check_compatibility', return_value=ok):
     runpy.run_path(script, run_name='__main__')
 """
 

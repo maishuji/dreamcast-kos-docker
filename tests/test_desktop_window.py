@@ -241,6 +241,17 @@ class WindowTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
             QApplication.processEvents()
         self.assertEqual(self.window.plan.toPlainText(), "a newer plan")
 
+    def test_a_failed_check_says_so_in_the_plan(self):
+        self.window.set_state(controller.FormState(build_type=controller.FULL_IMAGE,
+                                                   namespace="me"))
+        with patch.object(controller, "check_compatibility",
+                          side_effect=service.ServiceInputError("bad input")):
+            self.window.preview()
+            self.assertTrue(wait_until(
+                lambda: "Compatibility" in self.window.plan.toPlainText()))
+        self.assertIn("Could not check KOS / kos-ports compatibility: bad input",
+                      self.window.plan.toPlainText())
+
     def test_toolchain_previews_make_no_check(self):
         with patch.object(controller, "check_compatibility") as check:
             self.window.preview()

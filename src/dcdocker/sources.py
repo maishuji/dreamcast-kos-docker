@@ -445,7 +445,7 @@ def raw_file(repository, ref, path):
     name = repository.removeprefix("https://github.com/").removesuffix(".git")
     url = f"https://raw.githubusercontent.com/{name}/{ref}/{path}"
     try:
-        response = requests.get(url, timeout=defaults.REQUEST_TIMEOUT)
+        response = requests.get(url, timeout=defaults.COMPATIBILITY_TIMEOUT)
     except requests.RequestException as error:
         raise click.ClickException(f"could not read {path} ({error.__class__.__name__})") \
             from error
