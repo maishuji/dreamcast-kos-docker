@@ -68,18 +68,24 @@ class Preview:
     image: str
     base: str
     command: str
+    sources: tuple = ()
 
     def as_text(self):
         """Return the preview as plain text."""
-        return (f"Image\n  {self.image}\n\nBase or source\n  {self.base}\n\n"
-                f"Docker command\n  {self.command}\n")
+        text = f"Image\n  {self.image}\n\nBase or source\n  {self.base}\n\n"
+        if self.sources:
+            text += "Sources\n" + "".join(f"  {line}\n" for line in self.sources) + "\n"
+        return text + f"Docker command\n  {self.command}\n"
 
 
 def preview(state):
     """Plan the build without Git, Docker or network; raises ServiceInputError."""
     result = service.plan_build(payload(state))
     base = result.get("base_image") or result.get("source", {}).get("path", "")
-    return Preview(result["plan"]["image"], base, result["plan"]["display_command"])
+    labels = {"kos": "KOS", "kos_ports": "kos-ports", "gldc": "GLdc"}
+    lines = tuple(f"{labels[name]}: {source['ref']} from {source['repository']}"
+                  for name, source in result.get("sources", {}).items())
+    return Preview(result["plan"]["image"], base, result["plan"]["display_command"], lines)
 
 
 @dataclass(frozen=True)

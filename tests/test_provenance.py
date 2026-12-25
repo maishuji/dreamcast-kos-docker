@@ -138,6 +138,27 @@ class LocalRepositoryTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             HELPER.checkout(self.repository.as_uri(), "absent", self.root / "failed")
 
+    def test_image_commands_resolve_origins_to_the_fixed_repositories(self):
+        calls = []
+        with (patch.object(HELPER, "checkout", side_effect=lambda *a: calls.append(a)),
+              patch.object(HELPER, "prepare_gldc", side_effect=lambda *a: calls.append(a)),
+              patch.object(HELPER.sys, "argv", ["x", "checkout-source", "kos_ports", "auto",
+                                                "v2.2.2", "/dst"])):
+            HELPER.main()
+        with (patch.object(HELPER, "prepare_gldc", side_effect=lambda *a: calls.append(a)),
+              patch.object(HELPER.sys, "argv", ["x", "prepare-gldc", "/ports", "auto",
+                                                "release/25DEC26"])):
+            HELPER.main()
+        self.assertEqual(calls[0], ("https://github.com/KallistiOS/kos-ports.git", "v2.2.2",
+                                    "/dst"))
+        self.assertEqual((calls[1][0], calls[1][1], calls[1][3]),
+                         (Path("/ports"), "release/25DEC26",
+                          "https://gitlab.com/quentin.cartier.dev/GLdc.git"))
+        with (patch.object(HELPER.sys, "argv", ["x", "checkout-source", "kos", "mirror",
+                                                "master", "/dst"]),
+              self.assertRaisesRegex(ValueError, "Unsupported source or origin")):
+            HELPER.main()
+
     def recipe_ports(self):
         """A recipe.mk kos-ports tree (Dec 2026+) whose Makefile honors version_override.mk."""
         ports = self.root / "recipe-ports"
@@ -251,6 +272,12 @@ install: unpack
         git(ports / "libGL/build/libGL-1.0", "checkout", "--detach", "FETCH_HEAD")
         with self.assertRaisesRegex(ValueError, "different commit"):
             HELPER.record_gldc(selection, record)
+        saved = json.loads(selection.read_text("utf-8"))
+        self.assertEqual(saved["repository"], self.repository.as_uri())
+        git(ports / "libGL/build/libGL-1.0", "checkout", "--detach", self.initial)
+        git(ports / "libGL/build/libGL-1.0", "remote", "set-url", "origin", "https://x/GLdc")
+        with self.assertRaisesRegex(ValueError, "different repository"):
+            HELPER.record_gldc(selection, record)
         (ports / "scripts/download.mk").write_text("unsupported\n", "utf-8")
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             HELPER.prepare_gldc(ports, "master", selection, self.repository.as_uri())
@@ -347,23 +374,27 @@ class MetadataTests(unittest.TestCase):
             self.assertFalse(self.metadata.exists())
 
     def test_full_image_observations_come_from_output_id_and_are_validated(self):
-        for corrupt in (False, True):
+        failures = {None: None, "ref": "Invalid build evidence",
+                    "repository": "Repository mismatch"}
+        for corrupt, message in failures.items():
             with self.subTest(corrupt=corrupt), sources.ready_context() as context:
                 self.metadata.unlink(missing_ok=True)
                 spec = builds.FullImageBuild("test")
-                observed = {"requested_ref": "master", "commit": "c" * 40,
-                            "repository": "https://example.org/source", "path": "/source",
-                            "dirty": False, "state": "clean"}
-                data = {"schema_version": 1,
-                        "sources": {name: dict(observed) for name in ("kos", "kos_ports", "gldc")}}
-                if corrupt:
+                data = {"schema_version": 1, "sources": {
+                    name: {"requested_ref": "master", "commit": "c" * 40,
+                           "repository": defaults.REPOSITORIES[name]["original"],
+                           "path": "/source", "dirty": False, "state": "clean"}
+                    for name in ("kos", "kos_ports", "gldc")}}
+                if corrupt == "ref":
                     data["sources"]["kos"]["requested_ref"] = "wrong"
+                if corrupt == "repository":
+                    data["sources"]["gldc"]["repository"] = defaults.REPOSITORIES["gldc"]["fork"]
                 calls = []
                 with patch.object(docker, "execute_build", side_effect=self.successful_build), \
                         patch.object(docker, "read_command", side_effect=partial(
                             fake_metadata_command, captured=calls, manifest=data)):
                     if corrupt:
-                        with self.assertRaisesRegex(click.ClickException, "Invalid build evidence"):
+                        with self.assertRaisesRegex(click.ClickException, message):
                             builds.build_full_image(spec, builds.plan_full_image(spec, context),
                                                     self.metadata)
                     else:
@@ -377,6 +408,9 @@ class MetadataTests(unittest.TestCase):
                 self.assertIsNone(report["base"]["digest"])
                 if not corrupt:
                     self.assertEqual(report["sources"]["kos"]["commit"], "c" * 40)
+                    self.assertEqual((report["sources"]["kos"]["origin"],
+                                      report["sources"]["kos"]["requested_origin"]),
+                                     ("original", "auto"))
 
     def test_container_cleanup_after_copy_failure(self):
         with patch.object(docker, "read_command", side_effect=[CONTAINER_ID,

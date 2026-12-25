@@ -1,12 +1,20 @@
 """Behavioral contracts for pure plans and the shared Docker execution boundary."""
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
+import importlib.util
 from pathlib import Path
 import shlex
 import unittest
 from unittest.mock import patch
 
-from dcdocker import builds, defaults, docker
+import click
+
+from dcdocker import builds, defaults, docker, sources
+
+HELPER_PATH = Path(__file__).parents[1] / "src/dcdocker/assets/kos-ready/source_build.py"
+HELPER_SPEC = importlib.util.spec_from_file_location("source_build_origins", HELPER_PATH)
+HELPER = importlib.util.module_from_spec(HELPER_SPEC)
+HELPER_SPEC.loader.exec_module(HELPER)
 
 
 class BuildPlanTests(unittest.TestCase):
@@ -54,8 +62,59 @@ class BuildPlanTests(unittest.TestCase):
                                 "--build-arg", f"snapshot_kos={kos}",
                                 "--build-arg", f"snapshot_kosports={ports}",
                                 "--build-arg", f"snapshot_gldc={gldc}",
+                                "--build-arg",
+                                f"kos_origin={'original' if kos == 'master' else 'fork'}",
+                                "--build-arg",
+                                f"kosports_origin={'original' if ports == 'master' else 'fork'}",
+                                "--build-arg",
+                                f"gldc_origin={'original' if gldc == 'master' else 'fork'}",
                                 "-t", plan.image, "/context with spaces",
                             ))
+
+    def test_auto_origin_sends_master_and_releases_to_the_original(self):
+        """`auto` sends master and vX.Y.Z to the original, everything else to the fork."""
+        cases = {"master": "original", "v2.2.2": "original", "v10.0.1": "original",
+                 "25DEC26": "fork", "release/25DEC26": "fork", "fix/branch": "fork",
+                 "a" * 40: "fork", "v2.2": "fork", "release/v2.2.2": "fork"}
+        for ref, origin in cases.items():
+            with self.subTest(ref=ref):
+                self.assertEqual(sources.resolve_origin(ref), origin)
+                self.assertEqual(sources.resolve_origin(ref, "fork"), "fork")
+                self.assertEqual(sources.resolve_origin(ref, "original"), "original")
+                self.assertEqual(HELPER.resolve_repository("kos", ref, "auto"),
+                                 defaults.REPOSITORIES["kos"][origin])
+        with self.assertRaises(click.BadParameter):
+            sources.resolve_origin("master", "upstream")
+        with self.assertRaises(ValueError):
+            HELPER.resolve_repository("kos", "master", "upstream")
+
+    def test_image_side_repository_table_matches_defaults(self):
+        """The table inside the image cannot drift from dcdocker.defaults."""
+        self.assertEqual(HELPER.REPOSITORIES, defaults.REPOSITORIES)
+        self.assertEqual(HELPER.RELEASE_TAG.pattern, sources.RELEASE_TAG.pattern)
+
+    def test_release_refs_get_readable_tags_and_other_tags_are_unchanged(self):
+        """Releases get readable tags; existing digests stay the same (PRD O5)."""
+        release = builds.FullImageBuild("test", "16.2.0", "v2.2.2", "v2.2.2", "master")
+        self.assertEqual(builds.plan_full_image(release, Path("/c")).image,
+                         "test/dc-kos-image:16.2.0-v2.2.2-kpv2.2.2")
+        branch = builds.FullImageBuild("test", "16.2.0", "master", "feature/My-Branch", "master")
+        self.assertEqual(builds.full_image_tag(branch),
+                         "16.2.0-latest-kpfeature-my-branch-rc3f799196d8d")
+        # An explicit origin equal to the auto result changes nothing.
+        same = replace(branch, kos_origin="original", kos_ports_origin="fork")
+        self.assertEqual(builds.full_image_tag(same), builds.full_image_tag(branch))
+
+    def test_explicit_origin_changes_the_tag_and_build_arguments(self):
+        """An origin other than the auto result never reuses the auto tag."""
+        auto = builds.FullImageBuild("test", "16.2.0")
+        fork = replace(auto, kos_origin="fork")
+        self.assertEqual(builds.full_image_tag(auto), "16.2.0-latest")
+        self.assertRegex(builds.full_image_tag(fork), r"^16\.2\.0-latest-r[0-9a-f]{12}$")
+        self.assertIn("kos_origin=fork", builds.plan_full_image(fork, Path("/c")).command)
+        self.assertEqual(fork.repositories()["kos"], defaults.REPOSITORIES["kos"]["fork"])
+        with self.assertRaisesRegex(click.BadParameter, "must be one of"):
+            builds.plan_full_image(replace(auto, gldc_origin="elsewhere"), Path("/c"))
 
     def test_specs_and_plans_are_immutable(self):
         """A preview cannot silently mutate subsequent execution inputs."""

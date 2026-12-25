@@ -49,6 +49,15 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
         self.assertIn("docker build", result.command)
         self.assertIn("Docker command", result.as_text())
 
+    def test_kos_image_preview_names_each_source_repository(self):
+        result = controller.preview(controller.FormState(
+            build_type=controller.FULL_IMAGE, namespace="me", kos_ref="v2.2.2",
+            kos_ports_ref="25DEC26"))
+        text = result.as_text()
+        self.assertIn("KOS: v2.2.2 from https://github.com/KallistiOS/KallistiOS.git", text)
+        self.assertIn("kos-ports: 25DEC26 from https://github.com/maishuji/kos-ports", text)
+        self.assertIn("GLdc: master from https://gitlab.com/simulant/GLdc.git", text)
+
     def test_preview_reports_invalid_input(self):
         with self.assertRaises(service.ServiceInputError):
             controller.preview(controller.FormState(namespace=""))

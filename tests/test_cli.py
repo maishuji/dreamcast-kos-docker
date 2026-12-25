@@ -63,6 +63,25 @@ class CommandTests(unittest.TestCase):
                     self.assertIn("snapshot_kosports=feature/branch", command)
                     self.assertIn("base_image=maishuji/dc-chain-gdb:custom", command)
 
+    def test_origin_options_reach_the_build_and_the_summary(self):
+        """--*-origin options reach the build arguments and the printed sources."""
+        with patch.object(cli.docker, "execute_build") as execute:
+            result = CliRunner().invoke(cli.main, [
+                "build", "kos-image", "-u", "test", "--kos-ref", "master",
+                "--kos-ports-ref", "25DEC26", "--gldc-ref", "master", "--gldc-origin", "fork",
+                "--non-interactive"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("KOS: master from https://github.com/KallistiOS/KallistiOS.git",
+                      result.output)
+        self.assertIn("GLdc: master from https://gitlab.com/quentin.cartier.dev/GLdc.git",
+                      result.output)
+        command = execute.call_args.args[0]
+        for argument in ("kos_origin=original", "kosports_origin=fork", "gldc_origin=fork"):
+            self.assertIn(argument, command)
+        result = CliRunner().invoke(cli.main, ["build", "kos-image", "-u", "test",
+                                               "--kos-origin", "upstream", "--dry-run"])
+        self.assertEqual(result.exit_code, 2)
+
     def test_invalid_input_fails_before_building(self):
         """Usage errors remain exit 2 without external operations."""
         with patch.object(cli.builds, "build_toolchain") as toolchain, \

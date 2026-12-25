@@ -35,6 +35,25 @@ class FullImageBuild:
     gdb: bool = False
     base_image: str | None = field(default=None, kw_only=True)
     image_tag: str | None = field(default=None, kw_only=True)
+    kos_origin: str = field(default="auto", kw_only=True)
+    kos_ports_origin: str = field(default="auto", kw_only=True)
+    gldc_origin: str = field(default="auto", kw_only=True)
+
+    def selections(self):
+        """Return ``(source key, ref, requested origin)`` for the three sources."""
+        return (("kos", self.kos_ref, self.kos_origin),
+                ("kos_ports", self.kos_ports_ref, self.kos_ports_origin),
+                ("gldc", self.gldc_ref, self.gldc_origin))
+
+    def resolved_origins(self):
+        """Return each source's origin after applying the ``auto`` rule."""
+        return {name: sources.resolve_origin(ref, origin)
+                for name, ref, origin in self.selections()}
+
+    def repositories(self):
+        """Return each source's repository URL."""
+        return {name: defaults.REPOSITORIES[name][origin]
+                for name, origin in self.resolved_origins().items()}
 
 
 @dataclass(frozen=True)
@@ -92,11 +111,21 @@ def full_image_tag(spec):
     if spec.gldc_ref != "master":
         tag += "-gl" + normalize(gldc_snapshot)
     refs = (spec.kos_ref, spec.kos_ports_ref, spec.gldc_ref)
-    legacy = (spec.kos_ref == "master" or SNAPSHOT.fullmatch(spec.kos_ref),
-              spec.kos_ports_ref == "master" or SNAPSHOT.fullmatch(spec.kos_ports_ref),
-              spec.gldc_ref == "master" or (spec.gldc_ref.startswith("release/")
-                                          and SNAPSHOT.fullmatch(gldc_snapshot)))
-    if not all(legacy):
+    readable = (spec.kos_ref == "master" or SNAPSHOT.fullmatch(spec.kos_ref)
+                or sources.RELEASE_TAG.fullmatch(spec.kos_ref),
+                spec.kos_ports_ref == "master" or SNAPSHOT.fullmatch(spec.kos_ports_ref)
+                or sources.RELEASE_TAG.fullmatch(spec.kos_ports_ref),
+                spec.gldc_ref == "master" or (spec.gldc_ref.startswith("release/")
+                                            and SNAPSHOT.fullmatch(gldc_snapshot)))
+    # Origins join the digest only when one differs from its `auto` result, so tags
+    # of builds without explicit origins keep their pre-origin values (PRD O5).
+    explicit = any(origin != "auto" and origin != sources.resolve_origin(ref)
+                   for _name, ref, origin in spec.selections())
+    if explicit:
+        digest_input = [list(refs), [origin for _n, _r, origin in spec.selections()]]
+        digest = hashlib.sha256(json.dumps(digest_input).encode("utf-8")).hexdigest()[:12]
+        tag += "-r" + digest
+    elif not all(readable):
         digest = hashlib.sha256(json.dumps(refs).encode("utf-8")).hexdigest()[:12]
         tag += "-r" + digest
     return validation.image_tag(tag, "generated image tag (override with --image-tag)")
@@ -108,12 +137,20 @@ def plan_full_image(spec, build_context):
     for value, option in ((spec.kos_ref, "--kos-ref"),
                           (spec.kos_ports_ref, "--kos-ports-ref"), (spec.gldc_ref, "--gldc-ref")):
         validation.source_ref(value, option)
+    for (_name, _ref, origin), option in zip(spec.selections(), (
+            "--kos-origin", "--kos-ports-origin", "--gldc-origin"), strict=True):
+        if origin not in defaults.ORIGIN_CHOICES:
+            raise click.BadParameter(f"must be one of {', '.join(defaults.ORIGIN_CHOICES)}",
+                                     param_hint=option)
+    origins = spec.resolved_origins()
     base = full_image_base(spec)
     image = f"{spec.namespace}/dc-kos-image:{full_image_tag(spec)}"
     command = docker.build_command(
         image, build_context,
         (("base_image", base), ("snapshot_kos", spec.kos_ref),
-         ("snapshot_kosports", spec.kos_ports_ref), ("snapshot_gldc", spec.gldc_ref)),
+         ("snapshot_kosports", spec.kos_ports_ref), ("snapshot_gldc", spec.gldc_ref),
+         ("kos_origin", origins["kos"]), ("kosports_origin", origins["kos_ports"]),
+         ("gldc_origin", origins["gldc"])),
     )
     return BuildPlan(image, command)
 
@@ -174,10 +211,12 @@ def build_full_image(spec, plan, metadata_file=None, runner=None):
     report["base"] = {"reference": base, "digest": validation.image_reference(base)["digest"],
                       "evidence": "digest-qualified build input" if "@" in base else
                       "unknown: mutable base tag was not resolved independently"}
+    origins, repositories = spec.resolved_origins(), spec.repositories()
     report["sources"] = {
-        name: {"requested_ref": ref, "commit": None, "dirty": None, "state": "unknown"}
-        for name, ref in (("kos", spec.kos_ref), ("kos_ports", spec.kos_ports_ref),
-                          ("gldc", spec.gldc_ref))
+        name: {"requested_ref": ref, "requested_origin": origin, "origin": origins[name],
+               "repository": repositories[name], "commit": None, "dirty": None,
+               "state": "unknown"}
+        for name, ref, origin in spec.selections()
     }
 
     def collect(image_id, directory):
@@ -197,7 +236,14 @@ def build_full_image(spec, plan, metadata_file=None, runner=None):
                 if (provenance.COMMIT.fullmatch(expected["requested_ref"].lower())
                         and observed["commit"] != expected["requested_ref"].lower()):
                     raise ValueError(f"Pinned commit mismatch for {name}")
-            report["sources"] = data["sources"]
+                if observed["repository"] != expected["repository"]:
+                    raise ValueError(f"Repository mismatch for {name}: built from "
+                                     f"{observed['repository']}, expected "
+                                     f"{expected['repository']}")
+            report["sources"] = {
+                name: {**observed, "requested_origin": report["sources"][name]["requested_origin"],
+                       "origin": report["sources"][name]["origin"]}
+                for name, observed in data["sources"].items()}
             for name, observed in report["sources"].items():
                 provenance.show_source(name, observed)
         except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
