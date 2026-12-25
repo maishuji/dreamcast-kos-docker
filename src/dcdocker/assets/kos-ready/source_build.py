@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 
 GLDC_REPOSITORY = "https://gitlab.com/quentin.cartier.dev/GLdc.git"
@@ -53,7 +55,52 @@ def save(path, data):
     path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
+def ports_format(ports):
+    """Tell the per-port Makefile tree (before Dec 2026) from the recipe.mk tree."""
+    if (ports / "libGL/recipe.mk").is_file():
+        return "recipe"
+    if (ports / "libGL/Makefile").is_file():
+        return "legacy"
+    raise ValueError("kos-ports has neither libGL/Makefile nor libGL/recipe.mk; "
+                     "unsupported kos-ports layout")
+
+
 def prepare_gldc(ports, ref, selection_file, repository=GLDC_REPOSITORY):
+    """Pin GLdc to the resolved commit of ``ref`` for either kos-ports layout."""
+    if ports_format(ports) == "recipe":
+        prepare_gldc_recipe(ports, ref, selection_file, repository)
+    else:
+        prepare_gldc_legacy(ports, ref, selection_file, repository)
+
+
+def prepare_gldc_recipe(ports, ref, selection_file, repository=GLDC_REPOSITORY):
+    """Point the libGL recipe at the archive of the resolved commit.
+
+    The recipe downloads ``${libGL_GIT_REPO}/-/archive/${libGL_GIT_HASH}/...``.
+    kos-ports includes ``version_override.mk`` after every recipe, so assignments
+    there replace the recipe's repository and hash without editing it.
+    """
+    recipe = (ports / "libGL/recipe.mk").read_text(encoding="utf-8")
+    if ("${libGL_GIT_REPO}/-/archive/${libGL_GIT_HASH}/" not in recipe
+            or "version_override.mk" not in (ports / "Makefile").read_text(encoding="utf-8")):
+        raise ValueError("Unsupported libGL recipe interface; cannot guarantee pinned GLdc")
+    matches = re.findall(r"^libGL_PORTVERSION\s*:?=\s*([A-Za-z0-9_.-]+)\s*$", recipe,
+                         re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError("Cannot determine libGL_PORTVERSION")
+    with tempfile.TemporaryDirectory() as scratch:
+        commit = checkout(repository, ref, Path(scratch) / "GLdc")
+    web = repository.removesuffix(".git")
+    with (ports / "version_override.mk").open("a", encoding="utf-8") as output:
+        output.write(f"\n# Pinned GLdc prepared by dcdocker.\n"
+                     f"libGL_GIT_REPO = {web}\n"
+                     f"libGL_GIT_HASH = {commit}\n"
+                     f"libGL_DOWNLOAD_SHA256 =\n")
+    save(selection_file, {"layout": "recipe", "ports": str(ports), "version": matches[0],
+                          "repository": repository, "requested_ref": ref, "commit": commit})
+
+
+def prepare_gldc_legacy(ports, ref, selection_file, repository=GLDC_REPOSITORY):
     """Seed the port's dist checkout and disable its moving-ref update path."""
     makefile = ports / "libGL/Makefile"
     text = makefile.read_text(encoding="utf-8")
@@ -80,13 +127,58 @@ def prepare_gldc(ports, ref, selection_file, repository=GLDC_REPOSITORY):
                           "requested_ref": ref, "commit": commit})
 
 
-def record_gldc(selection_file, output):
+def record_gldc(selection_file, output, arch=None):
     """Observe the unpacked source used by make install before build-all can clean it."""
     selection = json.loads(selection_file.read_text(encoding="utf-8"))
+    if selection.get("layout") == "recipe":
+        save(output, observe_gldc_archive(selection, arch or os.environ["KOS_ARCH"]))
+        return
     source = observe(Path(selection["path"]), selection["requested_ref"])
     if source["commit"] != selection["commit"]:
         raise ValueError("GLdc build used a different commit than the prepared checkout")
     save(output, source)
+
+
+def observe_gldc_archive(selection, arch):
+    """Prove the installed libGL came from the archive of the selected commit."""
+    ports, commit = Path(selection["ports"]), selection["commit"]
+    build = ports / "libGL" / f"build-{arch}" / selection["version"]
+    archive = build / f"GLdc-{commit}.tar.gz"
+    if not (build / ".stamp_installed").is_file() or not archive.is_file():
+        raise ValueError("GLdc build used a different commit than the prepared checkout")
+    with tarfile.open(archive) as bundle:
+        roots = {Path(name).parts[0] for name in bundle.getnames() if name}
+    if not all(root.startswith(f"GLdc-{commit}") for root in roots):
+        raise ValueError("GLdc archive does not contain the prepared commit")
+    patched = (ports / "libGL/patches").is_dir() or (ports / "libGL/files").is_dir()
+    return {"repository": selection["repository"], "requested_ref": selection["requested_ref"],
+            "commit": commit, "dirty": patched, "state": "dirty" if patched else "clean",
+            "path": str(build / f"libGL-{selection['version']}"),
+            "evidence": "kos-ports recipe build of the archive of the resolved commit"}
+
+
+def make(*arguments):
+    """Run make with the KallistiOS environment the Dockerfile sourced."""
+    subprocess.run([os.environ.get("KOS_MAKE", "make"), *arguments], check=True)
+
+
+def build_ports(ports, selection_file, record_file):
+    """Build GLdc first (and record it), then every remaining port; any failure fails."""
+    if ports_format(ports) == "recipe":
+        if not os.environ.get("KOS_SYSROOT"):
+            raise ValueError("This kos-ports snapshot uses recipe.mk ports, which need "
+                             "KallistiOS v2.2.3 or newer (KOS_SYSROOT is not set). "
+                             "Choose a newer KOS ref or an older kos-ports ref.")
+        # Not `make` or `make stable`: `all` runs `update`, which moves git ports to
+        # their latest commit, and `stable` ignores build failures.
+        make("-C", str(ports), "libGL")
+        record_gldc(selection_file, record_file)
+        make("-C", str(ports), "-k", "all_nested")
+        make("-C", str(ports), "clean")
+        return
+    make("-C", str(ports / "libGL"), "install")
+    record_gldc(selection_file, record_file)
+    subprocess.run([str(ports / "utils/build-all.sh")], check=True)
 
 
 def main():
@@ -98,6 +190,9 @@ def main():
         prepare_gldc(Path(args[0]), args[1], RECORD_DIRECTORY / "gldc-selection.json")
     elif action == "record-gldc":
         record_gldc(RECORD_DIRECTORY / "gldc-selection.json", RECORD_DIRECTORY / "gldc.json")
+    elif action == "build-ports":
+        build_ports(Path(args[0]), RECORD_DIRECTORY / "gldc-selection.json",
+                    RECORD_DIRECTORY / "gldc.json")
     elif action == "record":
         sources = {"kos": observe(Path("/opt/toolchains/dc/kos"), os.environ["SNAPSHOT_KOS"]),
                    "kos_ports": observe(Path("/opt/toolchains/dc/kos-ports"),
