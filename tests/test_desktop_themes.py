@@ -39,6 +39,12 @@ class ThemeDataTests(unittest.TestCase):
         self.assertAlmostEqual(themes.contrast("#000000", "#ffffff"), 21, places=3)
         self.assertAlmostEqual(themes.contrast("#777777", "#777777"), 1)
 
+    def test_faint_desktop_greys_are_made_readable(self):
+        self.assertEqual(themes.mix("#000000", "#ffffff", 0.5), "#808080")
+        faint = themes.readable_muted("#797979", "#000000", "#efefef")
+        self.assertGreaterEqual(themes.contrast(faint, "#efefef"), 4.5)
+        self.assertEqual(themes.readable_muted("#57606a", "#1f2328", "#f3f4f6"), "#57606a")
+
     def test_every_theme_meets_wcag_aa(self):
         for theme in themes.THEMES.values():
             accents = theme.accents
@@ -47,6 +53,7 @@ class ThemeDataTests(unittest.TestCase):
                 "text/base": (theme.text, theme.base),
                 "text/button": (theme.text, theme.button),
                 "muted/base": (theme.muted, theme.base),
+                "muted/window": (theme.muted, theme.window),  # ref list headings
                 "highlighted/highlight": (theme.highlighted_text, theme.highlight),
                 "accent text/accent": (accents.accent_text, accents.accent),
                 "error/window": (accents.error, theme.window),
@@ -252,13 +259,15 @@ class ThemeWindowTests(unittest.TestCase):
         combo = window.refs["kos"]
         window._fill(combo, [("master (original)", "master"),  # pylint: disable=protected-access
                              ("Original releases", None), ("v2.2.2 (release)", "v2.2.2")])
-        for name in ("dark", "cherry"):
+        for name in ("dark", "cherry", "system"):
             window.apply_theme(name, save=False)
-            muted = QApplication.palette().color(QPalette.ColorRole.PlaceholderText)
+            band = QApplication.palette().color(QPalette.ColorRole.Window)
             heading, choice = combo.model().item(1), combo.model().item(2)
-            self.assertEqual(heading.foreground().color(), muted)
-            self.assertEqual(heading.background().color(),
-                             QApplication.palette().color(QPalette.ColorRole.Window))
+            self.assertEqual(heading.background().color(), band)
+            if name != "system":  # Custom themes already meet 4.5:1 with their muted grey.
+                self.assertEqual(heading.foreground().color().name(), themes.get(name).muted)
+            self.assertGreaterEqual(
+                themes.contrast(heading.foreground().color().name(), band.name()), 4.5)
             self.assertEqual(heading.font().capitalization(), QFont.Capitalization.SmallCaps)
             # Choices keep the default text colour.
             self.assertEqual(choice.foreground().style(), Qt.BrushStyle.NoBrush)

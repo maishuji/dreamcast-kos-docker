@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QAction, QActionGroup, QBrush, QFont, QFontDatabase, QKeySequence, QPalette,
+    QAction, QActionGroup, QBrush, QColor, QFont, QFontDatabase, QKeySequence, QPalette,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
@@ -440,6 +440,13 @@ class MainWindow(QMainWindow):
         selectable rows in every theme; called again after a theme change.
         """
         palette = QApplication.palette()
+        roles = QPalette.ColorRole
+        window = palette.color(roles.Window).name()
+        # PlaceholderText may be half-transparent text: compose it over the band,
+        # then keep it readable (WCAG 4.5:1) whatever the desktop palette is.
+        placeholder = palette.color(roles.PlaceholderText)
+        muted = themes.mix(window, placeholder.name(), placeholder.alphaF())
+        grey = QColor(themes.readable_muted(muted, palette.color(roles.Text).name(), window))
         model = combo.model()
         for row in range(combo.count()):
             item = model.item(row)
@@ -449,8 +456,8 @@ class MainWindow(QMainWindow):
             font.setCapitalization(QFont.Capitalization.SmallCaps)
             font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
             item.setFont(font)
-            item.setForeground(QBrush(palette.color(QPalette.ColorRole.PlaceholderText)))
-            item.setBackground(QBrush(palette.color(QPalette.ColorRole.Window)))
+            item.setForeground(QBrush(grey))
+            item.setBackground(QBrush(QColor(window)))
 
     def preview(self):
         """Plan the build offline and show it (PRD F3)."""

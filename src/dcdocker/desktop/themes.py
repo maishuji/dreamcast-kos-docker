@@ -110,6 +110,26 @@ def contrast(first, second):
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def mix(first, second, amount):
+    """Blend ``#rrggbb`` colours: ``amount`` 0 gives ``first``, 1 gives ``second``."""
+    channels = (round(255 * (a + (b - a) * amount))
+                for a, b in zip(_channels(first), _channels(second), strict=True))
+    return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
+def readable_muted(muted, text, background, minimum=4.5):
+    """Return ``muted``, moved toward ``text`` until it reaches ``minimum`` contrast.
+
+    Desktop palettes (the System theme) may define a placeholder colour too
+    faint for small text, such as half-transparent text.
+    """
+    for step in range(11):
+        colour = mix(muted, text, step / 10)
+        if contrast(colour, background) >= minimum:
+            return colour
+    return text
+
+
 def is_dark(hex_colour):
     """True when text on this background should be light."""
     return luminance(hex_colour) < 0.18
