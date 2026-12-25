@@ -143,6 +143,8 @@ def style_sheet(accents):
         f"QPushButton#danger {{ color: {accents.error}; }}",
         f'QLabel[severity="error"] {{ color: {accents.error}; font-weight: bold; }}',
         f'QLabel[severity="success"] {{ color: {accents.success}; }}',
+        "QLabel#originBadge { border: 1px solid palette(placeholder-text); "
+        "border-radius: 8px; padding: 0px 6px; }",
     ]
     if accents.accent:
         rules.append(

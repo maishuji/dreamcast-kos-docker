@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 
-from dcdocker import defaults, service, sources
+from dcdocker import commits, defaults, service, sources
 from dcdocker.desktop import themes
 
 
@@ -190,6 +190,14 @@ def discover_refs(source):
                      " ".join(f"{names[group]}: {message}" for group, message in failed))
 
 
+def load_commits(source, ref, count=commits.DEFAULT_COUNT, refresh=False):
+    """Return a commits.CommitList for the Sources tab (network; ADR-0007).
+
+    Call it off the UI thread; raises commits.CommitError with a user-facing message.
+    """
+    return commits.fetch_commits(source, ref, count, refresh=refresh)
+
+
 def config_path():
     """Return ``$XDG_CONFIG_HOME/dcdocker/desktop.json`` (default ``~/.config``)."""
     config = os.environ.get("XDG_CONFIG_HOME", "")
@@ -230,14 +238,22 @@ class Preferences:
     theme: str = themes.SYSTEM
     geometry: str = ""
     splitter: tuple = ()
+    sources_splitter: tuple = ()
+    commit_count: int = commits.DEFAULT_COUNT
 
 
-def _splitter_sizes(value):
-    if (isinstance(value, list) and len(value) == 2
+def _splitter_sizes(value, panes=2):
+    if (isinstance(value, list) and len(value) == panes
             and all(isinstance(size, int) and not isinstance(size, bool)
                     and 0 <= size < 100_000 for size in value)):
         return tuple(value)
     return ()
+
+
+def _commit_count(value):
+    if type(value) is int and value in commits.COUNTS:  # pylint: disable=unidiomatic-typecheck
+        return value  # Not a bool or a float.
+    return commits.DEFAULT_COUNT
 
 
 def load_preferences(path=None):
@@ -250,6 +266,8 @@ def load_preferences(path=None):
         theme=themes.normalize(data.get("theme")),
         geometry=geometry if isinstance(geometry, str) else "",
         splitter=_splitter_sizes(window.get("splitter")),
+        sources_splitter=_splitter_sizes(window.get("sources_splitter"), 3),
+        commit_count=_commit_count(data.get("commit_count")),
     )
 
 
@@ -266,7 +284,9 @@ def save_settings(state, path=None, preferences=None):
     if preferences is not None:
         data["theme"] = themes.normalize(preferences.theme)
         data["window"] = {"geometry": preferences.geometry,
-                          "splitter": list(preferences.splitter)}
+                          "splitter": list(preferences.splitter),
+                          "sources_splitter": list(preferences.sources_splitter)}
+        data["commit_count"] = preferences.commit_count
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

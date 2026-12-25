@@ -177,6 +177,7 @@ succeeded (`✓`) or failed (`✕`).
 | --- | --- |
 | F5 | Preview the build plan |
 | Ctrl+B | Start the build |
+| Ctrl+R | Reload the Sources tab, bypassing its cache |
 | Ctrl+Q | Quit (asks first if a build is running) |
 
 **Build ▸ Open build logs folder** opens the logs in the file manager, and
@@ -198,6 +199,40 @@ Files live under `$XDG_STATE_HOME/dcdocker/` (default
 - `builds/history.jsonl`: one record per finished build.
 - `desktop.log`: app diagnostics, useful when reporting a bug.
 
+#### Sources tab
+
+The **Sources** tab, next to History, lists the newest commits inside the
+selected KOS, kos-ports and GLdc refs, one panel each. Use it to check what a
+snapshot, release or `master` contains before you build.
+
+![Sources tab listing the commits of three refs](docs/images/desktop-sources.png)
+
+- Each panel header shows the ref, whether it comes from the `original`
+  repository or the `fork`, a link to the repository, and the **newest commit
+  date** in bold. The newest commit is bold in the list; merges are grey.
+- Choosing a ref loads its panel at once; typing loads it after a short pause.
+  Nothing is fetched while another tab is shown.
+- **Show** selects 25, 50 or 100 commits. **Filter** matches subject, author or
+  SHA in all three panels.
+- Double-click a commit or press Enter to open it in the browser. Ctrl+C copies
+  its full SHA; right-click for more copy actions.
+- ⟳ reloads one panel and **View ▸ Refresh sources** (Ctrl+R) reloads all
+  three, bypassing the cache.
+
+The lists come from a shallow `git fetch` of the repository the build would
+use, so they need `git` but no GitHub or GitLab API quota or account.
+Results are cached under `$XDG_CACHE_HOME/dcdocker/`:
+
+| Ref | Cached for |
+| --- | --- |
+| Full commit ID | Always |
+| Release (`v2.2.2`) or dated snapshot (`25DEC26`, `release/25DEC26`) | 24 hours |
+| `master` and other branches | 5 minutes |
+
+A misspelled ref says so in its panel, and the tab title shows `⚠`. Short
+commit IDs cannot be fetched by Git; type the full 40-character ID. The tab
+only applies to *Complete KOS image* builds.
+
 #### Themes
 
 Choose **View ▸ Theme**: *System* (the desktop's colours, the default),
@@ -207,7 +242,8 @@ Choose **View ▸ Theme**: *System* (the desktop's colours, the default),
 | --- | --- |
 | ![Desktop app in the Dark theme](docs/images/desktop-theme-dark.png) | ![Desktop app in the Cherry theme](docs/images/desktop-theme-cherry.png) |
 
-Form values, the theme, and the window size and layout are saved in
+Form values, the theme, the Sources commit count, and the window size and
+layout are saved in
 `$XDG_CONFIG_HOME/dcdocker/desktop.json` (default
 `~/.config/dcdocker/desktop.json`). Keep the CLI for scripts and other
 unattended automation.
