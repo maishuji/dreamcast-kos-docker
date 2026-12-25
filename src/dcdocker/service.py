@@ -161,7 +161,12 @@ def discover_profiles(*, kos_path=None, kos_ref=None, refresh=False):
 
 
 def discover_snapshots(source, *, year=None, refresh=False):
-    """Return typed source refs without presenting CLI menus."""
+    """Return ``{"entries": [...], "errors": {...}}`` without presenting CLI menus.
+
+    Entries are ``master``, the original releases and the fork snapshots, each
+    with ``kind`` and ``origin``. ``errors`` names the group that failed, if one
+    did; when every group fails, this raises (PRD R5).
+    """
     if not isinstance(source, str) or source.lower() not in ("kos", "kos-ports", "gldc"):
         raise ServiceInputError("source must be 'kos', 'kos-ports', or 'gldc'")
     if year is not None and (not isinstance(year, int) or isinstance(year, bool)):
@@ -169,9 +174,15 @@ def discover_snapshots(source, *, year=None, refresh=False):
     if not isinstance(refresh, bool):
         raise ServiceInputError("refresh must be a boolean")
     try:
-        entries = sources.fetch_snapshot_entries(
+        entries, errors = sources.discover_entries(
             source.lower(), year, use_cache=True, refresh=refresh
         )
     except click.ClickException as error:
         raise _service_error(error) from error
-    return [{"source": source.lower(), "kind": kind, "ref": ref} for kind, ref in entries]
+    return {"entries": [entry_payload(source.lower(), kind, ref) for kind, ref in entries],
+            "errors": errors}
+
+
+def entry_payload(source, kind, ref):
+    """Describe one discovered ref, including the repository group it belongs to."""
+    return {"source": source, "kind": kind, "ref": ref, "origin": sources.resolve_origin(ref)}

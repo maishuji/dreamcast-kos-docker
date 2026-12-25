@@ -190,9 +190,26 @@ class WindowTests(unittest.TestCase):
         with patch.object(controller, "discover_refs", return_value=found):
             self.window.discover_refs("kos")
             self.assertTrue(wait_until(lambda: self.window.refs["kos"].count() == 1))
-        self.assertIn("Offline: showing the cached list", self.window.status.text())
+        self.assertIn("Offline: cached refs", self.window.status.text())
         self.assertIn("Could not fetch refs.", self.window.status.toolTip())
         self.assertEqual(self.window.status.property("severity"), "error")
+
+
+    def test_group_headings_cannot_be_selected(self):
+        found = controller.Discovery([("master (original)", "master"),
+                                      ("Original releases", None), ("v2.2.2 (release)", "v2.2.2"),
+                                      ("Fork snapshots", None), ("25DEC26 (snapshot)", "25DEC26")])
+        with patch.object(controller, "discover_refs", return_value=found):
+            self.window.discover_refs("kos")
+            self.assertTrue(wait_until(lambda: self.window.refs["kos"].count() == 5))
+        combo = self.window.refs["kos"]
+        model = combo.model()
+        self.assertEqual([model.item(row).isEnabled() for row in range(5)],
+                         [True, False, True, False, True])
+        self.assertFalse(model.item(1).isSelectable())
+        self.assertIn("Found 3 kos refs", self.window.status.text())
+        combo.activated.emit(2)
+        self.assertEqual(combo.currentText(), "v2.2.2")
 
 
 class FakeSession:  # pylint: disable=too-many-instance-attributes

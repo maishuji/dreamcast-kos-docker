@@ -94,6 +94,12 @@ class Discovery:
     choices: list
     offline: str = ""
 
+    @property
+    def count(self):
+        """Number of selectable choices (headings excluded)."""
+        return sum(1 for choice in self.choices
+                   if not (isinstance(choice, tuple) and choice[1] is None))
+
 
 def _live_or_cached(live, cached):
     """Fetch live so new tags appear at once, else fall back to a fresh cache entry.
@@ -127,13 +133,49 @@ def discover_profiles(state):
     return Discovery(list(names), offline)
 
 
+RELEASES_HEADING = "Original releases"
+SNAPSHOTS_HEADING = "Fork snapshots"
+
+
+def ref_choices(entries):
+    """Turn ordered ``(kind, ref)`` entries into labelled choices with group headings.
+
+    A heading is a ``(text, None)`` choice; the window shows it as a
+    non-selectable row (PRD R3).
+    """
+    choices, headed = [], set()
+    for kind, ref in entries:
+        if ref == "master":
+            choices.append(("master (original)", ref))
+            continue
+        heading = RELEASES_HEADING if kind == "release" else SNAPSHOTS_HEADING
+        if heading not in headed:
+            headed.add(heading)
+            choices.append((heading, None))
+        label = "release" if kind == "release" else "snapshot"
+        choices.append((f"{ref} ({label})", ref))
+    return choices
+
+
 def discover_refs(source):
-    """Return ``(label, ref)`` choices for a source; call it off the UI thread."""
-    entries, offline = _live_or_cached(
-        lambda: [(entry["kind"], entry["ref"])
-                 for entry in service.discover_snapshots(source, refresh=True)],
-        lambda: sources.cached_snapshot_entries(source))
-    return Discovery([(f"{ref} ({kind})", ref) for kind, ref in entries], offline)
+    """Return labelled ref choices for a source; call it off the UI thread.
+
+    Every group is fetched live. A group that fails is filled from its fresh
+    cache entry, if any, and its error is reported in ``offline`` (PRD R5).
+    """
+    try:
+        result = service.discover_snapshots(source, refresh=True)
+    except service.ServiceInputError as error:
+        cached = sources.cached_snapshot_entries(source)
+        if not cached:
+            raise
+        return Discovery(ref_choices(cached), str(error))
+    entries = [(entry["kind"], entry["ref"]) for entry in result["entries"]]
+    failed = [(group, message) for group, message in result["errors"].items() if message]
+    for group, _message in failed:
+        entries += sources.cached_group_entries(source, group)
+    return Discovery(ref_choices(sources.newest_first(entries)),
+                     " ".join(message for _group, message in failed))
 
 
 def config_path():

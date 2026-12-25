@@ -86,14 +86,14 @@ class ServiceDiscoveryTests(unittest.TestCase):
         fetch.assert_called_once_with(None, True)
 
     def test_snapshots_preserve_kind_and_source(self):
-        with patch("dcdocker.service.sources.fetch_snapshot_entries", return_value=[
-                ("tag", "01MAR25"), ("branch", "master")
-        ]) as fetch:
+        errors = {"releases": "Could not fetch KallistiOS releases refs.", "snapshots": None}
+        with patch("dcdocker.service.sources.discover_entries", return_value=(
+                [("branch", "master"), ("tag", "01MAR25")], errors)) as fetch:
             result = service.discover_snapshots("KOS", year=2025)
-        self.assertEqual(result, [
-            {"source": "kos", "kind": "tag", "ref": "01MAR25"},
-            {"source": "kos", "kind": "branch", "ref": "master"},
-        ])
+        self.assertEqual(result, {"entries": [
+            {"source": "kos", "kind": "branch", "ref": "master", "origin": "original"},
+            {"source": "kos", "kind": "tag", "ref": "01MAR25", "origin": "fork"},
+        ], "errors": errors})
         fetch.assert_called_once_with("kos", 2025, use_cache=True, refresh=False)
 
     def test_conflicting_profile_sources_fail_before_discovery(self):

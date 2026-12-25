@@ -26,7 +26,7 @@ def response(names, headers=None):
     return result
 
 
-class DiscoveryTests(unittest.TestCase):
+class DiscoveryTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
     """Catalogs must be complete, bounded, and separate tags from branches."""
 
     def test_github_pages_deduplicate_and_discover_years(self):
@@ -50,7 +50,8 @@ class DiscoveryTests(unittest.TestCase):
                  response(["master", "release/01JAN27"], {"X-Next-Page": ""})]
         with patch.object(sources.requests, "get", side_effect=pages) as get:
             branches = sources.fetch_release_branches_gldc()
-        self.assertEqual(branches, ["release/01JAN24", "master", "release/01JAN27"])
+        # master is not read from the fork: it builds the original's branch (PRD R2).
+        self.assertEqual(branches, ["release/01JAN24", "release/01JAN27"])
         self.assertEqual(get.call_count, 2)
 
     def test_snapshot_entries_label_tags_and_branches(self):
@@ -91,7 +92,45 @@ class DiscoveryTests(unittest.TestCase):
         with patch.object(sources, "_read_cached_catalog",
                           return_value=["release/01JAN24", "release/05MAR26"]):
             self.assertEqual(sources.cached_snapshot_entries("gldc"),
-                             [("branch", "release/05MAR26"), ("branch", "release/01JAN24")])
+                             [("branch", "master"), ("branch", "release/05MAR26"),
+                              ("branch", "release/01JAN24")])
+
+    def test_releases_sort_by_version_between_master_and_snapshots(self):
+        entries = [("tag", "25DEC26"), ("release", "v2.2.2"), ("release", "v2.10.0"),
+                   ("branch", "master"), ("release", "v2.2.10"), ("branch", "feature")]
+        self.assertEqual([ref for _, ref in sources.newest_first(entries)],
+                         ["master", "v2.10.0", "v2.2.10", "v2.2.2", "25DEC26", "feature"])
+        self.assertEqual(sources.release_version("v2.10.0"), (2, 10, 0))
+        self.assertIsNone(sources.release_version("2.10.0"))
+
+    def test_discovery_groups_fail_separately(self):
+        def get(url, **_kwargs):
+            if url == defaults.KOS_RELEASES_URL:
+                raise sources.requests.ConnectionError("offline")
+            return response(["25DEC26", "v2.2.2"])
+        with patch.object(sources.requests, "get", side_effect=get):
+            entries, errors = sources.discover_entries("kos")
+        self.assertEqual(entries, [("branch", "master"), ("tag", "25DEC26")])
+        self.assertIn("KallistiOS releases", errors["releases"])
+        self.assertIsNone(errors["snapshots"])
+        with patch.object(sources.requests, "get",
+                          side_effect=sources.requests.ConnectionError("offline")):
+            with self.assertRaisesRegex(click.ClickException, "releases.*KallistiOS refs"):
+                sources.discover_entries("kos")
+            with self.assertRaisesRegex(click.ClickException, "GLdc"):
+                sources.discover_entries("gldc")
+
+    def test_releases_come_from_the_original_and_skip_with_a_year(self):
+        def get(url, **_kwargs):
+            return response({defaults.KOS_PORTS_RELEASES_URL: ["v2.2.2", "fix"],
+                             defaults.KOS_PORTS_TAGS_URL: ["05MAR26", "01JAN24"]}[url])
+        with patch.object(sources.requests, "get", side_effect=get) as calls:
+            entries, _errors = sources.discover_entries("kos-ports")
+            dated, _errors = sources.discover_entries("kos-ports", 2026)
+        self.assertEqual(entries, [("branch", "master"), ("release", "v2.2.2"),
+                                   ("tag", "05MAR26"), ("tag", "01JAN24")])
+        self.assertEqual(dated, [("branch", "master"), ("tag", "05MAR26")])
+        self.assertEqual(calls.call_count, 3)
 
     def test_newest_refs_orders_plain_menu_choices(self):
         self.assertEqual(sources.newest_refs(["17AUG25", "master", "23FEB25", "26JAN25"]),
@@ -99,7 +138,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_snapshot_entries_keep_gldc_release_branches(self):
         with patch.object(sources, "fetch_release_branches_gldc",
-                          return_value=["release/01JAN24", "master"]):
+                          return_value=["release/01JAN24"]):
             self.assertEqual(
                 sources.fetch_snapshot_entries("gldc"),
                 [("branch", "master"), ("branch", "release/01JAN24")],
@@ -204,18 +243,23 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(get.call_count, 2)
 
     def test_dynamic_menus_label_refs_and_fetch_each_catalog_once(self):
-        pages = [response(["01JAN24", "02FEB27", "release27"]),
-                 response(["03MAR23"]), response(["release/04APR27"])]
+        # Order of requests: KOS releases, KOS snapshots, kos-ports releases,
+        # kos-ports snapshots, GLdc branches.
+        pages = [response(["v2.2.2", "v2.1.0"]), response(["01JAN24", "02FEB27", "release27"]),
+                 response([]), response(["03MAR23"]), response(["release/04APR27"])]
         with patch.object(cli, "is_interactive", return_value=True), patch.object(
                 sources.requests, "get", side_effect=pages) as get, patch(
                     "dcdocker.docker.execute_build") as build:
             result = CliRunner().invoke(cli.main, ["build", "kos-image", "-u", "test"],
-                                        input="2\n1\n2\n1\n1\n1\n")
+                                        input="3\n1\n2\n1\n1\n1\n")
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(get.call_count, 3)
-        self.assertIn("1. master (branch)\n2. 2027\n3. 2024", result.output)
-        self.assertIn("KOS snapshot tag", result.output)
-        self.assertIn("release branch for GLdc", result.output)
+        self.assertEqual(get.call_count, 5)
+        self.assertIn("1. master (original repository, moving branch)\n"
+                      "2. original releases\n3. 2027 fork snapshots\n4. 2024 fork snapshots",
+                      result.output)
+        self.assertIn("KOS snapshot (fork)", result.output)
+        self.assertIn("1. master (original repository, moving branch)\n2. release/04APR27",
+                      result.output)
         self.assertIn("snapshot_kos=02FEB27", build.call_args.args[0])
         self.assertIn("snapshot_kosports=03MAR23", build.call_args.args[0])
 
@@ -230,7 +274,7 @@ class DiscoveryTests(unittest.TestCase):
             build.assert_not_called()
             selected = CliRunner().invoke(cli.main, args, input="1\n")
             self.assertEqual(selected.exit_code, 0, selected.output)
-            self.assertIn("1. master (branch)", selected.output)
+            self.assertIn("1. master (original repository, moving branch)", selected.output)
             self.assertIn("snapshot_kos=master", build.call_args.args[0])
 
 

@@ -154,7 +154,19 @@ to cancel it, and quitting waits for Docker to stop.
 **Discover** always fetches the current list, so a tag you pushed a minute ago
 appears right away. If the network is down, it shows the list cached within the
 last hour and says so in the status bar. After Discover, the list of choices
-opens: `master` first, then snapshots newest first.
+opens. It shows `master` (the original repository's moving branch) first, then
+two groups under their own headings, each newest first:
+
+- **Original releases:** release tags such as `v2.2.2` from the original
+  KallistiOS and kos-ports repositories. They are long-lived and coarse.
+- **Fork snapshots:** dated snapshots such as `25DEC26` (GLdc
+  `release/25DEC26`) from the forks. They are tested combinations of the three
+  sources, published more often.
+
+GLdc has no release group: its only release tags date from 2019. If one group
+cannot be fetched, the other is still shown, and the status bar names the
+group that failed. The browser GUI shows the same refs as suggestions, each
+labelled with its group.
 
 The status bar at the bottom shows progress, the elapsed time of a running
 build, and errors; hover over a long message to read all of it. The
@@ -302,9 +314,13 @@ dcdocker list snapshots kos-ports --year 2025
 dcdocker list snapshots gldc
 ```
 
-For KOS and kos-ports, snapshot tags use the `DDMONYY` naming convention and
-the moving `master` branch is also shown. GLdc lists its `release/*` branches
-and `master`; it does not present those branches as Git tags. Snapshot listing
+The output has three columns: `TYPE` (`branch`, `release` or `tag`), `ORIGIN`
+(`original` or `fork`, the repository the ref is built from) and `REF`. It lists
+`master` first, then the original repository's release tags (KOS and
+kos-ports, newest version first), then the fork's dated snapshots (`DDMONYY`
+tags, or GLdc `release/*` branches, newest first). `--year` limits the
+snapshots and leaves out releases. If one group cannot be fetched, a warning
+names it and the other group is still listed. Snapshot listing
 uses the same bounded pagination and provider-error handling as interactive
 build selection. These commands require network access unless profiles are
 listed with `--kos-path`.
@@ -356,9 +372,9 @@ Explicit refs bypass their discovery requests. Execution may still need network 
 
 Enter the **number** beside each choice when prompted:
 
-1. **KOS:** the command fetches available tags, then offers `master (branch)` followed by their snapshot years (newest first). Choose the moving `master` branch, or a year and then a snapshot tag; tags are listed newest first.
-2. **kos-ports:** choose a discovered year and snapshot tag, or `master (branch)`, in the same way. This step is skipped when `--kos-ports-branch` is supplied.
-3. **GLdc:** choose one of the fetched `release/` branches or `master`.
+1. **KOS:** the command fetches the original releases and the fork's snapshots, then offers `master` (the original repository's moving branch), `original releases`, and one `YYYY fork snapshots` entry per year (newest first). Choose `master`, or a group and then a ref; refs are listed newest first.
+2. **kos-ports:** the same menus for kos-ports. This step is skipped when `--kos-ports-branch` is supplied.
+3. **GLdc:** choose `master` (original repository) or one of the fork's `release/` branches.
 4. **Confirmation:** review the selected versions and the printed Docker command. Enter `1` for **Yes** to build or `2` for **No** to cancel. Cancellation exits with status 1.
 
 #### Source repositories
@@ -373,13 +389,13 @@ Each source is fetched from its original repository or from a fork, both configu
 
 With the default origin `auto`, `master` and release tags (`vX.Y.Z`) come from the original, and every other ref (dated snapshots, branches, commit IDs) from the fork. `--kos-origin`, `--kos-ports-origin` and `--gldc-origin` choose `original` or `fork` explicitly, for example `--kos-origin original` to rebuild a commit recorded from an original `master` build. The build summary, the desktop preview and the build log show each source's repository. With `--metadata-file`, the build also fails if the image records another repository, as it does for a pinned commit that differs.
 
-The snapshot menus list the forks' dated snapshots. Years come from uppercase `DDMONYY` tags, interpreting `YY` as 2000–2099; unrelated tag names do not create year choices. An empty tag catalog offers only the explicit `master (branch)` choice. GLdc lists only discovered `master` and `release/` branches, `master` first and then the newest release. The GUIs and `dcdocker list snapshots` use the same order. `master` selects the repository's moving branch, so later builds can use different source revisions.
+The snapshot menus list the forks' dated snapshots. Years come from uppercase `DDMONYY` tags, interpreting `YY` as 2000–2099; unrelated tag names do not create year choices. Releases are the original repositories' `vX.Y.Z` tags, sorted by version (`v2.10.0` before `v2.2.2`); `original releases` appears only when there are some. With empty catalogs, only `master` is offered. GLdc's `master` is always listed and builds the original repository's branch. The GUIs and `dcdocker list snapshots` use the same order. `master` selects the repository's moving branch, so later builds can use different source revisions.
 
 On a terminal, only omitted refs are prompted for. Without a terminal, all three refs are required, plus `--non-interactive` or `--yes` to execute. `--yes` skips confirmation but does not choose missing refs. Dry-run always requires explicit refs and performs no source discovery or external execution, even on a terminal.
 
 The printed Docker command uses an owned context that is removed after execution. Dry-run displays `<packaged-context>` or `<fresh-kos>` placeholders instead of creating directories. It reports unresolved commits and unverified base/source availability; it cannot prove that a build will succeed. Repeat builds through the CLI or use the direct-Docker recipe path below.
 
-If discovery fails, the script reports the affected source and the connection, timeout, HTTP, or response-format problem and exits with status 1. A GLdc lookup with no matching branches also exits clearly. Discovery never silently selects `master` after a failure. Each catalog is fetched once per selection, with pages of up to 100 refs and a limit of 20 pages. GitHub Link and GitLab pagination headers are supported; full pages without headers trigger another page request. Duplicate refs are deduplicated, while repeated pages, invalid pagination and exhausted limits fail instead of offering incomplete results. Requests use a 30-second timeout; rate-limit responses (403/429) fail immediately without automatic retries or sleeps. Supply explicit refs to bypass discovery. EOF or Ctrl-C aborts without starting a build when entered at a prompt. Missing build-context files or Docker produce an actionable error instead of a traceback.
+If discovery fails, the script reports the affected source and the connection, timeout, HTTP, or response-format problem and exits with status 1. When only one of a source's two catalogs (original releases, fork snapshots) fails, it prints a warning and offers the other. Discovery never silently selects `master` after a failure. Each catalog is fetched once per selection, with pages of up to 100 refs and a limit of 20 pages. GitHub Link and GitLab pagination headers are supported; full pages without headers trigger another page request. Duplicate refs are deduplicated, while repeated pages, invalid pagination and exhausted limits fail instead of offering incomplete results. Requests use a 30-second timeout; rate-limit responses (403/429) fail immediately without automatic retries or sleeps. Supply explicit refs to bypass discovery. EOF or Ctrl-C aborts without starting a build when entered at a prompt. Missing build-context files or Docker produce an actionable error instead of a traceback.
 
 `--kos-ports-branch` is passed unchanged to the existing Docker build argument `snapshot_kosports`. For a direct build, use `docker build --build-arg snapshot_kosports=feature/my-branch -t yourname/dc-kos-image:custom ./src/dcdocker/assets/kos-ready/`. Direct builds default every ref to `master`. The `kos_origin`, `kosports_origin` and `gldc_origin` build arguments accept `original`, `fork` or `auto` (default), with the same rule as the CLI; the recipe only builds the six repositories in the table above.
 
