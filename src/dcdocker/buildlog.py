@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import threading
 import time
 from typing import TextIO
@@ -22,6 +23,7 @@ TAIL_LINES = 20
 HISTORY_FILE = "history.jsonl"
 LOG_FIELD = re.compile(r"^# ([^:\n]+): (.*)$")
 FIELD_BYTES = 64 * 1024
+FOOTER_BYTES = 1024 * 1024
 VIEW_BYTES = 4 * 1024 * 1024
 
 STEP = re.compile(r"^#(\d+) \[")
@@ -285,13 +287,29 @@ def prune(directory, keep=(), max_files=MAX_LOG_FILES, max_bytes=MAX_LOG_BYTES,
     return removed
 
 
-def _read_ends(path, chunk):
+def _open_regular(path):
+    """Open a regular file for reading; raise OSError for anything else.
+
+    ``history.jsonl`` is user-writable: a FIFO or device as a log path must
+    not block the UI thread, so the file is opened without blocking first.
+    """
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        return os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _read_ends(path, chunk, tail_chunk):
     """Return ``(head, tail, size)`` bytes of a file; raise OSError."""
-    with open(path, "rb") as handle:
+    with _open_regular(path) as handle:
         head = handle.read(chunk)
         size = handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, size - chunk))
-        tail = handle.read(chunk)
+        handle.seek(max(0, size - tail_chunk))
+        tail = handle.read(tail_chunk)
     return head, tail, size
 
 
@@ -304,17 +322,31 @@ def _field_block(lines):
     return fields
 
 
-def read_log_fields(path, chunk=FIELD_BYTES):
+def read_log_fields(path, chunk=FIELD_BYTES, footer_chunk=FOOTER_BYTES):
     """Return the ``(header, footer)`` fields of a build log, or None if unreadable.
 
     The header is the ``# key: value`` block before the first blank line.
     The footer is the block a finished build appends after a blank line; a
-    log of a build that never finished has an empty footer.
+    log of a build that never finished has an empty footer. The end of the
+    file is read again, up to ``footer_chunk``, when a long footer does not
+    fit in ``chunk``.
     """
     try:
-        head, tail, size = _read_ends(path, chunk)
+        head, tail, size = _read_ends(path, chunk, chunk)
     except (OSError, TypeError, ValueError):
         return None
+    header = _header_fields(head, chunk, size)
+    footer, complete = _footer_fields(tail, chunk, size)
+    if not complete and size > chunk and footer_chunk > chunk:
+        try:
+            _head, tail, size = _read_ends(path, 0, footer_chunk)
+        except (OSError, TypeError, ValueError):
+            return header, footer
+        footer, _complete = _footer_fields(tail, footer_chunk, size)
+    return header, footer
+
+
+def _header_fields(head, chunk, size):
     head_lines = head.decode("utf-8", "replace").split("\n")
     if len(head) == chunk and size > chunk:
         head_lines.pop()  # The last line may be cut.
@@ -323,6 +355,11 @@ def read_log_fields(path, chunk=FIELD_BYTES):
         if not line:
             break
         header_lines.append(line)
+    return _field_block(header_lines)
+
+
+def _footer_fields(tail, chunk, size):
+    """Return ``(footer, complete)``; complete is False when the block may be cut."""
     tail_lines = tail.decode("utf-8", "replace").split("\n")
     if size > chunk:
         tail_lines.pop(0)  # The first line may be cut.
@@ -331,10 +368,9 @@ def read_log_fields(path, chunk=FIELD_BYTES):
     start = len(tail_lines)
     while start and LOG_FIELD.match(tail_lines[start - 1]):
         start -= 1
-    footer = {}
     if start < len(tail_lines) and start and not tail_lines[start - 1]:
-        footer = _field_block(tail_lines[start:])
-    return _field_block(header_lines), footer
+        return _field_block(tail_lines[start:]), True
+    return {}, start > 0 or start == len(tail_lines)
 
 
 def read_log_tail(path, max_lines, max_bytes=VIEW_BYTES):
@@ -342,7 +378,7 @@ def read_log_tail(path, max_lines, max_bytes=VIEW_BYTES):
 
     ``skipped`` is True when earlier lines were left out.
     """
-    with open(path, "rb") as handle:
+    with _open_regular(path) as handle:
         size = handle.seek(0, os.SEEK_END)
         handle.seek(max(0, size - max_bytes))
         data = handle.read(max_bytes)

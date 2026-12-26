@@ -235,6 +235,7 @@ def form_from_history(record, current, header=None):
     if not inputs:
         return None
     state = replace(current, build_type=build_type)
+    applied = False
     for name in visible_fields(build_type)[1:]:
         if name not in inputs:
             continue
@@ -244,7 +245,24 @@ def form_from_history(record, current, header=None):
             value = ""
         if isinstance(value, type(default)):
             state = replace(state, **{name: value})
-    return state
+            applied = True
+    return state if applied else None
+
+
+# Inputs the form cannot hold, with the value the form always builds with.
+FORM_DEFAULTS = {"image_tag": None, "kos_origin": "auto", "kos_ports_origin": "auto",
+                 "gldc_origin": "auto"}
+
+
+def unapplied_inputs(record, header=None):
+    """Return ``name=value`` texts of a past build's inputs the form cannot repeat."""
+    inputs = history_inputs(record, header)
+    skipped = [f"{name}={inputs[name]}" for name, default in FORM_DEFAULTS.items()
+               if inputs.get(name) not in (default, None, "")]
+    # The desktop toolchain build uses a local KOS path or a fresh master clone.
+    if record.get("build_type") == TOOLCHAIN and inputs.get("kos_ref"):
+        skipped.append(f"kos_ref={inputs['kos_ref']}")
+    return skipped
 
 
 def config_path():

@@ -218,13 +218,19 @@ class HistoryTable(QTableWidget):
             self.setCurrentCell(-1, -1)
             self.itemSelectionChanged.emit()
 
+    @staticmethod
+    def _key(record):
+        if record.get("job_id"):
+            return ("job_id", repr(record["job_id"]))
+        return ("record", repr([record.get(name) for name in (
+            "log_path", "finished_at", "started_at", "image", "build_type")]))
+
     def _find(self, record):
         if record is None:
             return None
-        key = record.get("job_id") or record.get("log_path")
+        key = self._key(record)
         for row, candidate in enumerate(self._records):
-            if candidate is record or (key and key in (candidate.get("job_id"),
-                                                       candidate.get("log_path"))):
+            if candidate is record or self._key(candidate) == key:
                 return row
         return None
 
@@ -249,8 +255,8 @@ class HistoryTable(QTableWidget):
 
     def keyPressEvent(self, event):  # pylint: disable=invalid-name
         """Enter shows the details; Ctrl+C copies the image tag."""
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentRow() >= 0:
-            self._activate(self.currentRow())
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.current_record():
+            self.record_activated.emit(self.current_record())
             return
         if event.matches(QKeySequence.StandardKey.Copy) and self.current_record():
             self.copy_requested.emit()
@@ -339,6 +345,8 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
         self.facts = QLabel(wordWrap=True)
         self.settings = QLabel(wordWrap=True)
         for label in (self.title, self.result, self.facts, self.settings):
+            # Log and history text is user data: never render it as HTML.
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.excerpt = _monospace(QPlainTextEdit(readOnly=True))
         self.excerpt.setMaximumHeight(160)
@@ -429,8 +437,8 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
                                                           *failure["excerpt"]])))
         self._has_excerpt = self.failed and bool(failure["headline"] or failure["excerpt"])
         self.excerpt.setVisible(self._has_excerpt)
-        self.use_button.setEnabled(bool(inputs) and self.record.get("build_type")
-                                   in dict(controller.BUILD_TYPES))
+        self.use_button.setEnabled(controller.form_from_history(
+            self.record, controller.FormState(), self.header) is not None)
         self.copy_tag_button.setEnabled(bool(_text(self.record.get("image"))))
         self.copy_error_button.setVisible(self.failed)
         for button in (self.log_button, self.editor_button, self.folder_button):
@@ -542,7 +550,6 @@ class HistoryPanel(QSplitter):
     def _activated(self, record):
         if self.details.record is not record:
             self.details.show_record(record)
-        self.details.setFocus()
 
     def menu_for(self, row):
         """Return the context menu of a row, after selecting it."""
@@ -568,4 +575,6 @@ class HistoryPanel(QSplitter):
         row = self.table.rowAt(position.y())
         if row < 0:
             return
-        self.menu_for(row).exec(self.table.viewport().mapToGlobal(position))
+        menu = self.menu_for(row)
+        menu.exec(self.table.viewport().mapToGlobal(position))
+        menu.deleteLater()

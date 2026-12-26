@@ -185,12 +185,24 @@ class HistorySettingsTests(unittest.TestCase):
         self.assertEqual((state.build_type, state.namespace, state.gdb, state.kos_path,
                           state.profile), ("dc-chain", "me", True, "/srv/kos", "15.1.0"))
 
+    def test_settings_the_form_cannot_repeat_are_listed(self):
+        record = {"build_type": "kos-image", "inputs": {
+            "image_tag": "custom", "kos_origin": "fork", "kos_ports_origin": "auto",
+            "gldc_origin": None, "kos_ref": "master"}}
+        self.assertEqual(controller.unapplied_inputs(record), ["image_tag=custom",
+                                                               "kos_origin=fork"])
+        toolchain = {"build_type": "dc-chain", "inputs": {"kos_ref": "v2.2.1"}}
+        self.assertEqual(controller.unapplied_inputs(toolchain), ["kos_ref=v2.2.1"])
+        self.assertEqual(controller.unapplied_inputs({"inputs": {"image_tag": None}}), [])
+
     def test_unknown_builds_have_no_settings(self):
         current = controller.FormState()
         self.assertIsNone(controller.form_from_history({"build_type": "x"}, current,
                                                        self.HEADER))
         self.assertIsNone(controller.form_from_history({"build_type": "kos-image"}, current))
         self.assertIsNone(controller.form_from_history("bad", current))
+        unusable = {"build_type": "dc-chain", "inputs": {"namespace": 5, "gdb": "yes"}}
+        self.assertIsNone(controller.form_from_history(unusable, current))
 
 
 class SettingsTests(unittest.TestCase):
