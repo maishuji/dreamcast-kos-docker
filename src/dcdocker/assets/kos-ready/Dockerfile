@@ -15,7 +15,7 @@ ARG gldc_origin=auto
 # Complete toolchain image reference: normal/GDB variant, custom registry, tag or digest.
 FROM ${base_image}
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.11 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /usr/local/bin/
 
 ARG snapshot_kos
 ENV SNAPSHOT_KOS=${snapshot_kos}

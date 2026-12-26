@@ -17,13 +17,13 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.15'
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: '0.12.11'
-          python-version: '3.11'
+          version: '0.14.0'
+          python-version: '3.15'
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -40,6 +40,10 @@ jobs:
 
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 3.15 is the development and install version; 3.11 is the supported minimum.
+        python-version: ['3.11', '3.15']
 
     steps:
       - name: Check out repository
@@ -48,13 +52,13 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: '0.12.11'
-          python-version: '3.11'
+          version: '0.14.0'
+          python-version: ${{ matrix.python-version }}
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -66,6 +70,9 @@ jobs:
       - name: Install dependencies
         run: make create-dev-env
 
+      - name: Check the Python version under test
+        run: uv run --locked python -c "import sys; v = '%d.%d' % sys.version_info[:2]; assert v == '${{ matrix.python-version }}', sys.version"
+
       - name: Test shared package and compatibility scripts
         run: make test
 
@@ -73,15 +80,15 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.11', '3.13']
+        python-version: ['3.11', '3.15']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@v10.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: '0.12.11'
+          version: '0.14.0'
           python-version: ${{ matrix.python-version }}
           enable-cache: true
           cache-dependency-glob: |
@@ -89,6 +96,9 @@ jobs:
             uv.lock
       - name: Install dependencies
         run: make create-dev-env
+      - name: Check the Python version under test
+        run: uv run --locked python -c "import sys; v = '%d.%d' % sys.version_info[:2]; assert v == '${{ matrix.python-version }}', sys.version"
+
       - name: Validate wheel and sdist installations outside checkout
         run: make test-package
 
