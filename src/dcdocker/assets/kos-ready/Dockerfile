@@ -70,34 +70,13 @@ RUN python3 /usr/local/lib/dcdocker/source_build.py checkout-source \
     python3 /usr/local/lib/dcdocker/source_build.py prepare-gldc \
     /opt/toolchains/dc/kos-ports "$GLDC_ORIGIN" "$SNAPSHOT_GLDC"
 
-# (optional)If you want to compile libraries individually. In that case,
-# you need to comment the build_all.sh call part
-# Build and install libGL and libdcplib
-#RUN source /opt/toolchains/dc/kos/environ.sh && \
-#    cd /opt/toolchains/dc/kos-ports/libGL && \
-#    make install && \
-#    cd /opt/toolchains/dc/kos-ports/libdcplib && \
-#    make install
-
-# Removing ports that cannot currently complete the supported build.
-# liboggvorbisplay is omitted until its bundled patch is fixed upstream.
-RUN rm -rf /opt/toolchains/dc/kos-ports/{libjimtcl,mruby,libmp3,liboggvorbisplay,cglm}
-
-# raylib cannot compile due to fastmath flag, so need a workaround in this case
-#RUN cd /opt/toolchains/dc/kos-ports/raylib4dc && \
-#    sed -i 's|^GIT_REPOSITORY = .*|GIT_REPOSITORY = https://github.com/maishuji/raylib|' Makefile && \
-#    sed -i 's|^GIT_BRANCH = .*|GIT_BRANCH = feature/dc-branch-compile|' Makefile
-
-# Building kos-ports libraries and install them
-# You may not want that if you just need specific libraries
-# build-ports handles both kos-ports layouts: per-port Makefiles (utils/build-all.sh)
-# and recipe.mk ports (top-level make, KallistiOS v2.2.3+). Any failed port fails.
+# Build and install every kos-ports library. build-ports handles both layouts:
+# recipe.mk ports (top-level make, KallistiOS v2.2.3+) build them all; the older
+# per-port Makefile tree skips the five ports its build-all.sh could not build.
+# Any failed port fails the image.
 RUN source /opt/toolchains/dc/kos/environ.sh && \
     python3 /usr/local/lib/dcdocker/source_build.py build-ports /opt/toolchains/dc/kos-ports && \
     python3 /usr/local/lib/dcdocker/source_build.py record
-
-# Remove broken example kgl
-#RUN sed -e s/kgl//g -i /opt/toolchains/dc/kos/examples/dreamcast/Makefile && cat /opt/toolchains/dc/kos/examples/dreamcast/Makefile
 
 # mkdcdisc
 RUN source /opt/toolchains/dc/kos/environ.sh && \

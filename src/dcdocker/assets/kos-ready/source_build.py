@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -192,6 +193,11 @@ def make(*arguments):
     subprocess.run([os.environ.get("KOS_MAKE", "make"), *arguments], check=True)
 
 
+# Ports the old utils/build-all.sh could not build. kos-ports' recipe.mk rewrite
+# (KallistiOS/kos-ports#165, Dec 2026) builds them all, so only old trees skip them.
+LEGACY_BROKEN_PORTS = ("libjimtcl", "mruby", "libmp3", "liboggvorbisplay", "cglm")
+
+
 def build_ports(ports, selection_file, record_file):
     """Build GLdc first (and record it), then every remaining port; any failure fails."""
     if ports_format(ports) == "recipe":
@@ -206,6 +212,10 @@ def build_ports(ports, selection_file, record_file):
         make("-C", str(ports), "-k", "all_nested")
         make("-C", str(ports), "clean")
         return
+    for name in LEGACY_BROKEN_PORTS:
+        if (ports / name).exists():
+            print(f"Skipping {name}: it does not build in this older kos-ports layout.")
+            shutil.rmtree(ports / name)
     make("-C", str(ports / "libGL"), "install")
     record_gldc(selection_file, record_file)
     subprocess.run([str(ports / "utils/build-all.sh")], check=True)
