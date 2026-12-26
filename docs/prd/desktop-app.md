@@ -74,7 +74,7 @@ Docker image with KallistiOS without learning the CLI flags.
 | F8 | Desktop notification when a build succeeds, fails or is cancelled while the window is inactive. A failure also highlights the taskbar entry. Clicking the notification raises the window on that build. |
 | F9 | Every build writes a complete, untrimmed log file with a header (inputs, image, command, dcdocker version) and a footer (result, exit code, duration). See ADR-0004. |
 | F10 | On failure, show a summary: failing step, error excerpt and exit code, with *Open log*, *Copy error* and *Show in folder*. |
-| F11 | Build history: the most recent builds with result, image, duration and log link. It persists across restarts. |
+| F11 | Build history: the most recent builds with result, image, duration and log link. It persists across restarts. Selecting a build, double-clicking it or pressing Enter shows its details under the list: times, exit code, settings and, for a failure, the error excerpt. The details and the right-click menu offer *Use these settings* (fill the form), *Show log* (the end of the log, in the app), *Copy image tag*, *Copy error*, *Open log in editor* and *Show in folder*. Amended 2026-12-26: double-click used to open the log in an external editor. |
 | F12 | Remember the last form values between sessions, not including tokens or secrets. |
 | F13 | `dcdocker-desktop` command and a `.desktop` entry with `Terminal=false`, installed by `make install`. `dcdocker gui` starts the desktop app when it is installed (ADR-0003). |
 

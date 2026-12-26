@@ -20,6 +20,9 @@ EXCERPT_LINES = 40
 CONTEXT_LINES = 3
 TAIL_LINES = 20
 HISTORY_FILE = "history.jsonl"
+LOG_FIELD = re.compile(r"^# ([^:\n]+): (.*)$")
+FIELD_BYTES = 64 * 1024
+VIEW_BYTES = 4 * 1024 * 1024
 
 STEP = re.compile(r"^#(\d+) \[")
 STEP_ERROR = re.compile(r"^#(\d+) ERROR\b")
@@ -280,3 +283,74 @@ def prune(directory, keep=(), max_files=MAX_LOG_FILES, max_bytes=MAX_LOG_BYTES,
             except OSError:
                 pass
     return removed
+
+
+def _read_ends(path, chunk):
+    """Return ``(head, tail, size)`` bytes of a file; raise OSError."""
+    with open(path, "rb") as handle:
+        head = handle.read(chunk)
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, size - chunk))
+        tail = handle.read(chunk)
+    return head, tail, size
+
+
+def _field_block(lines):
+    fields = {}
+    for line in lines:
+        match = LOG_FIELD.match(line)
+        if match:
+            fields[match.group(1)] = match.group(2)
+    return fields
+
+
+def read_log_fields(path, chunk=FIELD_BYTES):
+    """Return the ``(header, footer)`` fields of a build log, or None if unreadable.
+
+    The header is the ``# key: value`` block before the first blank line.
+    The footer is the block a finished build appends after a blank line; a
+    log of a build that never finished has an empty footer.
+    """
+    try:
+        head, tail, size = _read_ends(path, chunk)
+    except (OSError, TypeError, ValueError):
+        return None
+    head_lines = head.decode("utf-8", "replace").split("\n")
+    if len(head) == chunk and size > chunk:
+        head_lines.pop()  # The last line may be cut.
+    header_lines = []
+    for line in head_lines:
+        if not line:
+            break
+        header_lines.append(line)
+    tail_lines = tail.decode("utf-8", "replace").split("\n")
+    if size > chunk:
+        tail_lines.pop(0)  # The first line may be cut.
+    while tail_lines and not tail_lines[-1]:
+        tail_lines.pop()
+    start = len(tail_lines)
+    while start and LOG_FIELD.match(tail_lines[start - 1]):
+        start -= 1
+    footer = {}
+    if start < len(tail_lines) and start and not tail_lines[start - 1]:
+        footer = _field_block(tail_lines[start:])
+    return _field_block(header_lines), footer
+
+
+def read_log_tail(path, max_lines, max_bytes=VIEW_BYTES):
+    """Return ``(lines, skipped)``: the end of a log for display; raise OSError.
+
+    ``skipped`` is True when earlier lines were left out.
+    """
+    with open(path, "rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, size - max_bytes))
+        data = handle.read(max_bytes)
+    lines = data.decode("utf-8", "replace").splitlines()
+    skipped = size > max_bytes
+    if skipped and lines:
+        lines.pop(0)  # The first line may be cut.
+    if len(lines) > max_lines:
+        lines = lines[-max_lines:]
+        skipped = True
+    return lines, skipped

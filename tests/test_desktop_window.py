@@ -15,7 +15,9 @@ from dcdocker import service
 from dcdocker.desktop import app, controller, session
 
 try:
-    from PySide6.QtCore import QObject, QTimer
+    from PySide6.QtCore import QObject, Qt, QTimer
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 except ImportError:  # pragma: no cover - the desktop extra is optional
     QApplication = None
@@ -473,10 +475,6 @@ class BuildWindowTests(unittest.TestCase):  # pylint: disable=too-many-public-me
         self.assertEqual(window.history.rowCount(), 1)
         self.assertEqual(window.history.item(0, 3).text(), "Failed")
         self.assertEqual(window.history.item(0, 4).text(), "3 min 05 s")
-        opened = []
-        window.history.log_requested.connect(opened.append)
-        window.history.cellDoubleClicked.emit(0, 1)
-        self.assertEqual(opened, ["/logs/a.log"])
 
     def test_odd_history_values_never_stop_the_app(self):
         records = [
@@ -568,6 +566,158 @@ class BuildWindowTests(unittest.TestCase):  # pylint: disable=too-many-public-me
             window.request_quit(confirm=False)
             self.assertTrue(wait_until(lambda: not window.isVisible()))
         warning.assert_called_once()
+
+
+def write_log(directory, footer=True):
+    path = Path(directory) / "build.log"
+    lines = ["# image: me/dc-kos-image:1", "# input namespace: me", "# input gdb: True",
+             "# input kos_ref: 25DEC26", "# input kos_ports_ref: 25DEC26",
+             "# input gldc_ref: release/25DEC26", "# input base_image: None", "",
+             *(f"output {number}" for number in range(3000))]
+    if footer:
+        lines += ["", "# result: failed", "# exit code: 1", "# failing step: #18 [12/23] RUN ports",
+                  "# headline: ValueError: needs KOS v2.2.3", "# excerpt 01: #18 0.4 Traceback",
+                  "# excerpt 02: #18 0.4 ValueError: needs KOS v2.2.3"]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(path)
+
+
+@unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")
+class HistoryWindowTests(unittest.TestCase):
+    """History details, actions and Use these settings (PRD F11)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or app.create_application(["test"])
+
+    def setUp(self):
+        directory = TemporaryDirectory()  # pylint: disable=consider-using-with
+        self.addCleanup(directory.cleanup)
+        self.directory = directory.name
+        opener = patch("dcdocker.desktop.panels.open_path")
+        self.opened = opener.start()
+        self.addCleanup(opener.stop)
+
+    def make_window(self, records):
+        # pylint: disable-next=import-outside-toplevel
+        from dcdocker.desktop.window import MainWindow
+        window = MainWindow(settings_path=Path(self.directory) / "desktop.json",
+                            build_session=FakeSession(history=records))
+        window.set_state(controller.FormState(namespace="me", kos_path="/keep"))
+        self.addCleanup(window.deleteLater)
+        return window
+
+    def failed_record(self, footer=True):
+        return {"job_id": "a", "build_type": "kos-image", "image": "me/dc-kos-image:1",
+                "state": "failed", "exit_code": 1, "duration": 88.3,
+                "started_at": 1798281197, "finished_at": 1798281285,
+                "headline": "short headline", "log_path": write_log(self.directory, footer)}
+
+    def test_double_click_shows_details_instead_of_opening_the_log(self):
+        window = self.make_window([self.failed_record()])
+        details = window.history_panel.details
+        self.assertTrue(details.placeholder.isVisibleTo(window.history_panel))
+        window.history.cellDoubleClicked.emit(0, 1)
+        self.assertEqual(details.record["job_id"], "a")
+        self.opened.assert_not_called()
+        self.assertEqual(details.title.text(), "me/dc-kos-image:1")
+        self.assertIn("Exit code: 1", details.facts.text())
+        self.assertIn("KOS ref: 25DEC26", details.settings.text())
+        self.assertIn("GDB: yes", details.settings.text())
+        self.assertNotIn("Base image", details.settings.text())
+        self.assertTrue(details.excerpt.isVisibleTo(details))
+        self.assertIn("needs KOS v2.2.3", details.excerpt.toPlainText())
+        self.assertEqual(details.result.property("severity"), "error")
+
+    def test_selecting_a_row_shows_it_and_a_refresh_keeps_it(self):
+        records = [self.failed_record(),
+                   {"job_id": "b", "build_type": "dc-chain", "image": "me/dc-chain:1",
+                    "state": "succeeded", "log_path": None}]
+        window = self.make_window(records)
+        details = window.history_panel.details
+        window.history.selectRow(1)
+        self.assertEqual(details.record["job_id"], "b")
+        self.assertIn("No log was written", details.facts.text())
+        self.assertFalse(details.copy_error_button.isVisibleTo(details))
+        self.assertFalse(details.log_button.isEnabled())
+        self.assertIn("were not saved", details.settings.text())
+        self.assertFalse(details.use_button.isEnabled())
+        window.history_panel.set_records([dict(record) for record in reversed(records)])
+        self.assertEqual(window.history.current_record()["job_id"], "b")
+        self.assertEqual(window.history.currentRow(), 0)
+        window.history_panel.set_records(records[:1])
+        self.assertIsNone(details.record)
+
+    def test_enter_and_ctrl_c_on_the_table(self):
+        window = self.make_window([self.failed_record()])
+        window.history.setCurrentCell(0, 0)
+        QTest.keyClick(window.history, Qt.Key.Key_Return)
+        self.assertEqual(window.history_panel.details.record["job_id"], "a")
+        QTest.keySequence(window.history, QKeySequence.StandardKey.Copy)
+        self.assertEqual(QApplication.clipboard().text(), "me/dc-kos-image:1")
+
+    def test_use_these_settings_fills_the_form(self):
+        window = self.make_window([self.failed_record()])
+        window.history.selectRow(0)
+        window.history_panel.details.use_button.click()
+        state = window.state()
+        self.assertEqual((state.build_type, state.kos_ref, state.gldc_ref, state.gdb,
+                          state.kos_path), ("kos-image", "25DEC26", "release/25DEC26", True,
+                                            "/keep"))
+        self.assertIn("Loaded the settings of me/dc-kos-image:1", window.status.text())
+
+    def test_log_and_copy_actions(self):
+        window = self.make_window([self.failed_record()])
+        window.history.selectRow(0)
+        details = window.history_panel.details
+        details.log_button.click()
+        self.assertTrue(details.log.isVisibleTo(details))
+        text = details.log.toPlainText()
+        self.assertTrue(text.startswith("… earlier lines are left out"))
+        self.assertIn("# excerpt 02:", text)
+        self.assertEqual(details.log_button.text(), "Hide log")
+        details.log_button.click()
+        self.assertFalse(details.log.isVisibleTo(details))
+        details.copy_error_button.click()
+        report = QApplication.clipboard().text()
+        self.assertIn("Failing step: #18 [12/23] RUN ports", report)
+        self.assertIn("Error: ValueError: needs KOS v2.2.3", report)
+        self.assertIn("#18 0.4 Traceback", report)
+        details.editor_button.click()
+        details.folder_button.click()
+        log_path = details.record["log_path"]
+        self.assertEqual([call.args[0] for call in self.opened.call_args_list],
+                         [log_path, Path(log_path).parent])
+
+    def test_missing_log_and_unfinished_log(self):
+        record = self.failed_record(footer=False)
+        window = self.make_window([record, dict(record, job_id="gone",
+                                                log_path=self.directory + "/gone.log")])
+        details = window.history_panel.details
+        window.history.selectRow(0)
+        self.assertIn("short headline", details.excerpt.toPlainText())
+        window.history_panel.details.copy_error_button.click()
+        self.assertIn("Error: short headline", QApplication.clipboard().text())
+        window.history.selectRow(1)
+        self.assertIn("no longer available", details.facts.text())
+        for button in (details.log_button, details.editor_button, details.folder_button):
+            self.assertFalse(button.isEnabled())
+        self.assertIn("were not saved", details.settings.text())
+
+    def test_context_menu_matches_the_build(self):
+        records = [self.failed_record(),
+                   {"job_id": "b", "build_type": "dc-chain", "image": "me/dc-chain:1",
+                    "state": "succeeded", "inputs": {"namespace": "me"}}]
+        window = self.make_window(records)
+        menu = window.history_panel.menu_for(0)
+        self.assertEqual([action.text() for action in menu.actions()],
+                         ["Use these settings", "Show log", "Copy image tag", "Copy error",
+                          "Open log in editor", "Show in folder"])
+        menu = window.history_panel.menu_for(1)
+        self.assertEqual(window.history_panel.details.record["job_id"], "b")
+        enabled = {action.text(): action.isEnabled() for action in menu.actions()}
+        self.assertEqual(enabled, {"Use these settings": True, "Show log": False,
+                                   "Copy image tag": True, "Open log in editor": False,
+                                   "Show in folder": False})
 
 
 @unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")

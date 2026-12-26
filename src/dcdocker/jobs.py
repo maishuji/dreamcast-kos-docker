@@ -44,6 +44,7 @@ class _Job:  # pylint: disable=too-many-instance-attributes
     lock: threading.Lock = field(default_factory=threading.Lock)
     build_type: str = ""
     header: dict = field(default_factory=dict)
+    inputs: dict = field(default_factory=dict)
     exit_code: int | None = None
     summary: dict | None = None
     log: buildlog.BuildLog | None = None
@@ -181,6 +182,7 @@ class JobManager:
                 tuple(plan["plan"]["command"]),
                 build_type=build_type,
                 header=_header(plan),
+                inputs=_inputs(plan),
             )
             self._jobs[job.job_id] = job
             self._active = job.job_id
@@ -342,9 +344,21 @@ class JobManager:
             "duration": None if started is None else round(finished - started, 1),
             "headline": None if summary is None else summary["headline"],
             "log_path": None if job.log.path is None else str(job.log.path),
+            "inputs": job.inputs,
         }
         job.log.close(buildlog.footer_lines(record, summary))
         buildlog.append_history(self.log_directory, record)
+
+
+def _inputs(plan):
+    """Build inputs saved in the history, so a build can be repeated (PRD F11)."""
+    inputs = {key: value for key, value in plan.get("spec", {}).items()
+              if value is None or isinstance(value, (str, bool, int, float))}
+    source = plan.get("source")
+    if source:
+        inputs["kos_path"] = source.get("path") if source.get("mode") == "local" else None
+        inputs["kos_ref"] = source.get("requested_ref")
+    return inputs
 
 
 def _header(plan):

@@ -146,6 +146,53 @@ class PreviewAndDiscoveryTests(unittest.TestCase):
         cached.assert_not_called()
 
 
+class HistorySettingsTests(unittest.TestCase):
+    """Use these settings: a past build back in the form (PRD F11)."""
+
+    HEADER = {"input namespace": "me", "input gdb": "True", "input kos_ref": "25DEC26",
+              "input kos_ports_ref": "25DEC26", "input gldc_ref": "release/25DEC26",
+              "input base_image": "None", "input profile": "16.2.0", "image": "me/x:1"}
+
+    def test_record_inputs_win_over_the_log_header(self):
+        record = {"inputs": {"kos_ref": "master"}}
+        self.assertEqual(controller.history_inputs(record, self.HEADER), {"kos_ref": "master"})
+
+    def test_log_header_is_read_for_older_records(self):
+        inputs = controller.history_inputs({"inputs": {}}, self.HEADER)
+        self.assertEqual(inputs["gdb"], True)
+        self.assertIsNone(inputs["base_image"])
+        self.assertNotIn("image", inputs)
+        fresh = controller.history_inputs({}, {"kos source": "<fresh-kos>", "kos ref": "None"})
+        self.assertEqual(fresh, {"kos_path": None, "kos_ref": None})
+        local = controller.history_inputs({}, {"kos source": "/srv/kos"})
+        self.assertEqual(local, {"kos_path": "/srv/kos"})
+
+    def test_full_image_settings_fill_only_its_fields(self):
+        current = controller.FormState(kos_path="/keep", base_image="old/base:1",
+                                       namespace="other")
+        state = controller.form_from_history({"build_type": "kos-image"}, current, self.HEADER)
+        self.assertEqual(state, controller.FormState(
+            build_type="kos-image", namespace="me", gdb=True, profile="16.2.0",
+            kos_path="/keep", kos_ref="25DEC26", kos_ports_ref="25DEC26",
+            gldc_ref="release/25DEC26", base_image=""))
+
+    def test_toolchain_settings_and_bad_values(self):
+        record = {"build_type": "dc-chain",
+                  "inputs": {"namespace": 5, "gdb": "yes", "kos_path": "/srv/kos",
+                             "kos_ref": None, "profile": "15.1.0"}}
+        current = controller.FormState(build_type="kos-image", namespace="me", gdb=True)
+        state = controller.form_from_history(record, current)
+        self.assertEqual((state.build_type, state.namespace, state.gdb, state.kos_path,
+                          state.profile), ("dc-chain", "me", True, "/srv/kos", "15.1.0"))
+
+    def test_unknown_builds_have_no_settings(self):
+        current = controller.FormState()
+        self.assertIsNone(controller.form_from_history({"build_type": "x"}, current,
+                                                       self.HEADER))
+        self.assertIsNone(controller.form_from_history({"build_type": "kos-image"}, current))
+        self.assertIsNone(controller.form_from_history("bad", current))
+
+
 class SettingsTests(unittest.TestCase):
     """The form is remembered between sessions (PRD F12)."""
     def test_round_trip(self):

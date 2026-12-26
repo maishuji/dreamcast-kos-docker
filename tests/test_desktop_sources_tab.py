@@ -340,7 +340,7 @@ class WindowSourcesTests(unittest.TestCase):
     def test_tab_sits_after_history_with_a_tooltip(self):
         tabs = self.window.tabs
         index = tabs.indexOf(self.window.sources_tab)
-        self.assertEqual(index, tabs.indexOf(self.window.history) + 1)
+        self.assertEqual(index, tabs.indexOf(self.window.history_panel) + 1)
         self.assertEqual(tabs.tabText(index), "Sources")
         self.assertIn("Latest commits", tabs.tabToolTip(index))
 
