@@ -229,7 +229,7 @@ def form_from_history(record, current, header=None):
     unset (``None``) clears a text field.
     """
     build_type = record.get("build_type") if isinstance(record, dict) else None
-    if build_type not in dict(BUILD_TYPES):
+    if not isinstance(build_type, str) or build_type not in dict(BUILD_TYPES):
         return None
     inputs = history_inputs(record, header)
     if not inputs:
@@ -306,6 +306,7 @@ class Preferences:
     geometry: str = ""
     splitter: tuple = ()
     sources_splitter: tuple = ()
+    history_splitter: tuple = ()
     commit_count: int = commits.DEFAULT_COUNT
 
 
@@ -334,6 +335,7 @@ def load_preferences(path=None):
         geometry=geometry if isinstance(geometry, str) else "",
         splitter=_splitter_sizes(window.get("splitter")),
         sources_splitter=_splitter_sizes(window.get("sources_splitter"), 3),
+        history_splitter=_splitter_sizes(window.get("history_splitter")),
         commit_count=_commit_count(data.get("commit_count")),
     )
 
@@ -352,7 +354,8 @@ def save_settings(state, path=None, preferences=None):
         data["theme"] = themes.normalize(preferences.theme)
         data["window"] = {"geometry": preferences.geometry,
                           "splitter": list(preferences.splitter),
-                          "sources_splitter": list(preferences.sources_splitter)}
+                          "sources_splitter": list(preferences.sources_splitter),
+                          "history_splitter": list(preferences.history_splitter)}
         data["commit_count"] = preferences.commit_count
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:

@@ -267,6 +267,7 @@ class MainWindow(QMainWindow):
         self.cancel_button.clicked.connect(self.cancel_build)
         self.poll_timer.timeout.connect(self.poll_build)
         self.history_panel.details.settings_requested.connect(self.use_history_settings)
+        self.history_panel.details.copied.connect(self.set_status)
         self.sources_tab.title_changed.connect(
             lambda title: self.tabs.setTabText(self.tabs.indexOf(self.sources_tab), title))
         for source, combo in self.refs.items():
@@ -297,8 +298,11 @@ class MainWindow(QMainWindow):
         )
 
     def set_state(self, state):
-        """Show ``state`` in the form."""
-        self.build_type.setCurrentIndex(max(0, self.build_type.findData(state.build_type)))
+        """Show ``state`` in the form.
+
+        The build type is set last: switching it reloads the Sources tab,
+        which must see the new refs, not the previous ones.
+        """
         self.namespace.setText(state.namespace)
         self.gdb.setChecked(state.gdb)
         self.profile.setCurrentText(state.profile)
@@ -307,6 +311,7 @@ class MainWindow(QMainWindow):
         self.refs["kos-ports"].setCurrentText(state.kos_ports_ref)
         self.refs["gldc"].setCurrentText(state.gldc_ref)
         self.base_image.setText(state.base_image)
+        self.build_type.setCurrentIndex(max(0, self.build_type.findData(state.build_type)))
         self._update_visibility()
 
     def preferences(self):
@@ -316,6 +321,7 @@ class MainWindow(QMainWindow):
             geometry=bytes(self.saveGeometry().toBase64()).decode("ascii"),
             splitter=tuple(self.splitter.sizes()),
             sources_splitter=tuple(self.sources_tab.splitter.sizes()),
+            history_splitter=tuple(self.history_panel.sizes()),
             commit_count=self.sources_tab.count(),
         )
 
@@ -330,6 +336,8 @@ class MainWindow(QMainWindow):
             self.splitter.setSizes(list(preferences.splitter))
         if preferences.sources_splitter and all(preferences.sources_splitter):
             self.sources_tab.splitter.setSizes(list(preferences.sources_splitter))
+        if preferences.history_splitter and all(preferences.history_splitter):
+            self.history_panel.setSizes(list(preferences.history_splitter))
         self.sources_tab.set_count(preferences.commit_count)
 
     def apply_theme(self, name, save=True):

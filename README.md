@@ -195,9 +195,10 @@ Select a build (or double-click it, or press Enter) to see its details below
 the list: when it ran, its result, the settings it used and, for a failure,
 the error. **Use these settings** puts that build's settings back into the
 form, for example to retry a failed build with one ref changed. **Show log**
-shows the end of the log in the app; right-click a build for the same actions,
-plus *Copy image tag*, *Copy error*, *Open log in editor* and *Show in folder*.
-Ctrl+C copies the selected image tag.
+shows the end of the log in the app. The details also offer *Copy image tag*,
+*Copy error* (failed builds only), *Open log in editor* and *Show in folder*;
+right-click a build for the same actions. Ctrl+C copies the selected image
+tag, and Tab moves from the list to the buttons.
 
 Files live under `$XDG_STATE_HOME/dcdocker/` (default
 `~/.local/state/dcdocker/`):

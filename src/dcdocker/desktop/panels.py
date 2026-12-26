@@ -11,7 +11,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QPlainTextEdit,
-    QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from dcdocker import buildlog, jobs
@@ -171,7 +171,7 @@ class HistoryTable(QTableWidget):
 
     COLUMNS = ("Finished", "Type", "Image", "Result", "Duration")
     EMPTY_HINT = "No builds yet. Finished builds appear here."
-    record_activated = Signal(dict)
+    record_activated = Signal(object)  # The record itself, not a QVariantMap copy.
     copy_requested = Signal()
 
     def __init__(self):
@@ -183,6 +183,8 @@ class HistoryTable(QTableWidget):
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        # Tab leaves the table for the details buttons instead of moving between cells.
+        self.setTabKeyNavigation(False)
         self.verticalHeader().hide()
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
@@ -219,7 +221,8 @@ class HistoryTable(QTableWidget):
             self.itemSelectionChanged.emit()
 
     @staticmethod
-    def _key(record):
+    def key(record):
+        """Return what identifies a history record across reloads."""
         if record.get("job_id"):
             return ("job_id", repr(record["job_id"]))
         return ("record", repr([record.get(name) for name in (
@@ -228,9 +231,9 @@ class HistoryTable(QTableWidget):
     def _find(self, record):
         if record is None:
             return None
-        key = self._key(record)
+        key = self.key(record)
         for row, candidate in enumerate(self._records):
-            if candidate is record or self._key(candidate) == key:
+            if candidate is record or self.key(candidate) == key:
                 return row
         return None
 
@@ -327,7 +330,8 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
     """The selected past build: result, settings, failure and log (PRD F11)."""
 
     PLACEHOLDER = "Select a build to see its details."
-    settings_requested = Signal(dict, dict)
+    settings_requested = Signal(object, object)
+    copied = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -341,13 +345,16 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
         font = self.title.font()
         font.setBold(True)
         self.title.setFont(font)
+        # An image name has no spaces to wrap at: never let it widen the window.
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.result = QLabel(wordWrap=True)
         self.facts = QLabel(wordWrap=True)
         self.settings = QLabel(wordWrap=True)
         for label in (self.title, self.result, self.facts, self.settings):
             # Log and history text is user data: never render it as HTML.
             label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                          | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         self.excerpt = _monospace(QPlainTextEdit(readOnly=True))
         self.excerpt.setMaximumHeight(160)
         self.use_button = QPushButton("Use these settings")
@@ -355,11 +362,13 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
         self.log_button = QPushButton("Show log")
         self.copy_tag_button = QPushButton("Copy image tag")
         self.copy_error_button = QPushButton("Copy error")
-        self.editor_button = QPushButton("Open in editor")
+        self.editor_button = QPushButton("Open log in editor")
         self.editor_button.setToolTip("Open the full log with the desktop's default application.")
         self.folder_button = QPushButton("Show in folder")
         self.log = _monospace(QPlainTextEdit(readOnly=True))
         self.log.setPlaceholderText("The log is empty.")
+        for view in (self.excerpt, self.log):
+            view.setTabChangesFocus(True)  # Tab moves on instead of being swallowed.
         self.body = QWidget()
         self._layout()
         self.use_button.clicked.connect(self.use_settings)
@@ -423,6 +432,7 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
         self.header, self.footer = fields or ({}, {})
         row = history_row(self.record)
         self.title.setText(row["values"][2] or "(unknown image)")
+        self.title.setToolTip(self.title.text())
         self.result.setText(" · ".join(value for value in (row["values"][3], row["values"][1])
                                        if value))
         # The theme style sheet colours QLabel[severity="error"] (ADR-0005).
@@ -489,7 +499,7 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
         except OSError as error:
             lines, skipped = [f"Cannot read the log: {error}"], False
         if skipped:
-            lines.insert(0, "… earlier lines are left out; use Open in editor for the "
+            lines.insert(0, "… earlier lines are left out; use Open log in editor for the "
                             "whole log …")
         self.log.setPlainText("\n".join(lines))
         self.excerpt.hide()  # The end of the log holds the same lines.
@@ -503,12 +513,14 @@ class HistoryDetails(QFrame):  # pylint: disable=too-many-instance-attributes
         image = _text(self.record.get("image")) if self.record else ""
         if image:
             QGuiApplication.clipboard().setText(image)
+            self.copied.emit(f"Copied {image} to the clipboard.")
 
     def copy_error(self):
         """Copy a shareable failure report of the shown build (PRD F10)."""
         if self.failed:
             QGuiApplication.clipboard().setText(
                 session.failure_report(history_failure(self.record, self.footer)))
+            self.copied.emit("Copied the error report to the clipboard.")
 
     def open_in_editor(self):
         """Open the full log with the desktop's default application."""
@@ -533,6 +545,7 @@ class HistoryPanel(QSplitter):
         self.setStretchFactor(1, 1)
         self.setChildrenCollapsible(False)
         self.setSizes([180, 420])
+        self.set_records([])
         self.table.itemSelectionChanged.connect(
             lambda: self.details.show_record(self.table.current_record()))
         self.table.record_activated.connect(self._activated)
@@ -540,15 +553,23 @@ class HistoryPanel(QSplitter):
         self.table.customContextMenuRequested.connect(self._menu)
 
     def set_records(self, records):
-        """Show history records (newest first)."""
+        """Show history records (newest first); the shown build stays open."""
         self.table.set_records(records)
+        # The table's own hint covers an empty history.
+        self.details.placeholder.setText(
+            HistoryDetails.PLACEHOLDER if self.table.rowCount() else "")
+        current = self.table.current_record()
+        if current is not None and self.details.record is not None:
+            # The same build, re-read: keep the panel (and an open log) as it is.
+            self.details.record = current
 
     def set_error_color(self, color):
         """Use the theme's error colour for failed builds (PRD T4)."""
         self.table.set_error_color(color)
 
     def _activated(self, record):
-        if self.details.record is not record:
+        shown = self.details.record
+        if shown is None or HistoryTable.key(shown) != HistoryTable.key(record):
             self.details.show_record(record)
 
     def menu_for(self, row):
@@ -558,7 +579,8 @@ class HistoryPanel(QSplitter):
         menu = QMenu(self)
         entries = (
             ("Use these settings", details.use_settings, details.use_button),
-            ("Show log", details.load_log, details.log_button),
+            ("Show log" if details.log.isHidden() else "Hide log", details.toggle_log,
+             details.log_button),
             ("Copy image tag", details.copy_image_tag, details.copy_tag_button),
             ("Copy error", details.copy_error, details.copy_error_button),
             ("Open log in editor", details.open_in_editor, details.editor_button),
