@@ -42,7 +42,7 @@ For the minimum version:
 - **Development:** `.python-version` pins `3.15`. uv downloads it when the system has none.
 - **CI:**
   - pylint runs on 3.15.
-  - The tests and package jobs run on 3.11 and 3.15. Each job checks the Python it runs, because `.python-version` would otherwise win over the job's version.
+  - The tests and package jobs run on 3.11 and 3.15. Each of these matrix jobs checks the Python it runs, because `.python-version` would otherwise win over the job's version.
 - **Minimum:** `requires-python` stays `>=3.11`.
   - Ruff's `target-version = "py311"` and pylint's `py-version = "3.11"` reject syntax newer than 3.11.
   - Newer standard-library functions or arguments are caught only by the 3.11 test job, and only in code the tests run.
