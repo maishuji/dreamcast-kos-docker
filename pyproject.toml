@@ -31,6 +31,8 @@ build-backend = "hatchling.build"
 
 [tool.pylint.main]
 extension-pkg-allow-list = ["PySide6"]
+# The supported minimum, not the interpreter pylint runs on (ADR-0008).
+py-version = "3.11"
 
 [tool.pylint.typecheck]
 # Qt signals are created at runtime; pylint cannot see their methods.

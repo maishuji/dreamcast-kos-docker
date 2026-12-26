@@ -5,8 +5,12 @@ need the [README Quick Start](../README.md#quick-start).
 
 ## Development environment
 
-Install Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/),
-and the repository dependencies:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
+repository dependencies. Development uses Python 3.15, pinned in
+`.python-version`; uv downloads it when the system has no 3.15. The code must
+still run on Python 3.11, the supported minimum (ADR-0008). Ruff and pylint
+reject syntax newer than 3.11; newer standard-library functions are caught only
+by the 3.11 test job in CI, so cover new code with tests.
 
 ```sh
 make create-dev-env
