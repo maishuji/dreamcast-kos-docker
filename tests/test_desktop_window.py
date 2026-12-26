@@ -306,7 +306,7 @@ FAILED = {"state": "failed", "image": "me/dc-chain:16.2.0", "exit_code": 2,
 
 
 @unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")
-class BuildWindowTests(unittest.TestCase):
+class BuildWindowTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
     """Builds, failures, notifications, history and closing (PRD M4)."""
     @classmethod
     def setUpClass(cls):
@@ -374,6 +374,63 @@ class BuildWindowTests(unittest.TestCase):
         with patch.object(fake, "start", side_effect=error):
             self.assertIsNone(window.start_build())
         self.assertIn("namespace", window.status.text())
+        self.assertTrue(window.build_button.isEnabled())
+
+    def kos_image_window(self, result):
+        fake = FakeSession()
+        window = self.make_window(fake)
+        window.set_state(controller.FormState(build_type=controller.FULL_IMAGE, namespace="me",
+                                              kos_ref="v2.2.1", kos_ports_ref="25DEC26"))
+        window.asked = []
+        patcher = patch.object(controller, "check_compatibility", return_value=result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake, window
+
+    def test_incompatible_refs_ask_before_building_and_can_be_refused(self):
+        fake, window = self.kos_image_window({"status": "warning", "message": "needs v2.2.3"})
+        window.confirm_incompatible = lambda message: window.asked.append(message) or False
+        self.assertIsNone(window.start_build())
+        self.assertIn("Checking KOS / kos-ports compatibility", window.status.text())
+        self.assertIsNone(window.start_build())  # A second click waits for the check.
+        self.assertTrue(wait_until(lambda: window.asked))
+        self.assertEqual(window.asked, ["needs v2.2.3"])
+        self.assertEqual(fake.started, [])
+        self.assertIn("Build not started. needs v2.2.3", window.status.text())
+        self.assertTrue(window.build_button.isEnabled())
+        self.assertTrue(window.build_action.isEnabled())
+
+    def test_incompatible_refs_can_be_built_anyway(self):
+        fake, window = self.kos_image_window({"status": "warning", "message": "needs v2.2.3"})
+        window.confirm_incompatible = lambda message: True
+        window.start_build()
+        self.assertTrue(wait_until(lambda: fake.started))
+        self.assertIn("Warning: needs v2.2.3", window.status.text())
+        self.assertFalse(window.build_button.isEnabled())
+
+    def test_compatible_or_unchecked_refs_build_without_asking(self):
+        for result in ({"status": "ok", "message": "fine"},
+                       {"status": "unknown", "message": "could not check"}):
+            with self.subTest(status=result["status"]):
+                fake, window = self.kos_image_window(result)
+                window.confirm_incompatible = lambda message: self.fail("asked")
+                window.start_build()
+                self.assertTrue(wait_until(lambda fake=fake: fake.started))
+
+    def test_a_failed_check_still_builds(self):
+        fake, window = self.kos_image_window(None)
+        with patch.object(controller, "check_compatibility",
+                          side_effect=service.ServiceInputError("offline")):
+            window.start_build()
+            self.assertTrue(wait_until(lambda: fake.started))
+
+    def test_invalid_kos_image_input_is_reported_before_any_check(self):
+        fake, window = self.kos_image_window({"status": "ok", "message": "fine"})
+        window.namespace.setText("")
+        with patch.object(controller, "check_compatibility") as check:
+            self.assertIsNone(window.start_build())
+        check.assert_not_called()
+        self.assertEqual(fake.started, [])
         self.assertTrue(window.build_button.isEnabled())
 
     def test_cancel_button_cancels(self):
