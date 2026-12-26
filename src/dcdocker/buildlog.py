@@ -293,7 +293,12 @@ def _open_regular(path):
     ``history.jsonl`` is user-writable: a FIFO or device as a log path must
     not block the UI thread, so the file is opened without blocking first.
     """
-    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise OSError(f"Not a regular file: {path}")
+    # Windows has no O_NONBLOCK or O_NOCTTY; the stat check above still applies.
+    flags = os.O_RDONLY | sum(getattr(os, name, 0) for name in (
+        "O_NONBLOCK", "O_NOCTTY", "O_CLOEXEC", "O_BINARY"))
+    descriptor = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError(f"Not a regular file: {path}")

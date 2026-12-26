@@ -18,7 +18,7 @@ try:
     from PySide6.QtCore import QObject, Qt, QTimer
     from PySide6.QtGui import QKeySequence
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMenu
 except ImportError:  # pragma: no cover - the desktop extra is optional
     QApplication = None
     QObject = object
@@ -488,6 +488,17 @@ class BuildWindowTests(unittest.TestCase):  # pylint: disable=too-many-public-me
         self.assertEqual(window.history.rowCount(), 4)
         self.assertEqual(window.history.item(0, 3).text(), "Failed")
         self.assertEqual(window.history.item(0, 4).text(), "")
+        odd = records + [{"build_type": ["x"], "inputs": [1], "image": {}, "exit_code": "1",
+                          "job_id": {"a": 1}, "started_at": "x", "log_path": "a\0b"}]
+        window.history_panel.set_records(odd)
+        details = window.history_panel.details
+        for row in range(window.history.rowCount()):
+            details.show_record(window.history.record(row))  # Raises on a bad value.
+            window.history_panel.menu_for(row).deleteLater()
+            details.use_settings()
+            details.copy_image_tag()
+            details.copy_error()
+            self.assertFalse(details.use_button.isEnabled())
 
     def test_signal_during_confirm_dialog_closes_it(self):
         window = self.make_window(FakeSession())
@@ -583,7 +594,7 @@ def write_log(directory, footer=True):
 
 
 @unittest.skipIf(QApplication is None, "PySide6 is not installed (desktop extra)")
-class HistoryWindowTests(unittest.TestCase):
+class HistoryWindowTests(unittest.TestCase):  # pylint: disable=too-many-public-methods
     """History details, actions and Use these settings (PRD F11)."""
     @classmethod
     def setUpClass(cls):
@@ -672,8 +683,107 @@ class HistoryWindowTests(unittest.TestCase):
         window.history_panel.details.use_button.click()
         self.assertIn("not repeated: image_tag=custom", window.status.text())
 
+    def test_activating_the_shown_row_keeps_the_open_log(self):
+        window = self.make_window([self.failed_record()])
+        window.history.selectRow(0)
+        details = window.history_panel.details
+        details.log_button.click()
+        window.history.cellDoubleClicked.emit(0, 2)
+        self.assertFalse(details.log.isHidden())
+        self.assertEqual(window.history_panel.menu_for(0).actions()[1].text(), "Hide log")
+        window.history.selectRow(0)
+        self.assertFalse(details.log.isHidden())
+
+    def test_tab_moves_from_the_table_to_the_buttons(self):
+        records = [self.failed_record(), dict(self.failed_record(), job_id="b")]
+        window = self.make_window(records)
+        window.show()
+        window.tabs.setCurrentWidget(window.history_panel)
+        window.activateWindow()
+        QTest.qWaitForWindowActive(window)
+        window.history.selectRow(0)
+        window.history.setFocus()
+        details = window.history_panel.details
+        QTest.keyClick(window.history, Qt.Key.Key_Tab)
+        self.assertIs(QApplication.focusWidget(), details.excerpt)
+        QTest.keyClick(details.excerpt, Qt.Key.Key_Tab)
+        self.assertIs(QApplication.focusWidget(), details.use_button)
+        self.assertEqual(window.history.current_record()["job_id"], "a")
+        window.hide()
+
+    def test_a_long_image_name_does_not_widen_the_window(self):
+        window = self.make_window([dict(self.failed_record(), image="me/" + "x" * 300)])
+        before = window.minimumSizeHint().width()
+        window.history.selectRow(0)
+        self.assertLessEqual(window.minimumSizeHint().width(), before + 10)
+        self.assertEqual(window.history_panel.details.title.toolTip(), "me/" + "x" * 300)
+
+    def test_an_empty_history_shows_one_hint(self):
+        window = self.make_window([])
+        self.assertEqual(window.history_panel.details.placeholder.text(), "")
+        window.history_panel.set_records([self.failed_record()])
+        self.assertIn("Select a build", window.history_panel.details.placeholder.text())
+
+    def test_copy_actions_report_in_the_status_bar(self):
+        window = self.make_window([self.failed_record()])
+        window.history.selectRow(0)
+        window.history_panel.details.copy_tag_button.click()
+        self.assertEqual(window.status.text(), "Copied me/dc-kos-image:1 to the clipboard.")
+        window.history_panel.details.copy_error_button.click()
+        self.assertIn("error report", window.status.text())
+
+    def test_right_click_opens_the_menu_of_the_row_under_the_pointer(self):
+        window = self.make_window([self.failed_record(), dict(self.failed_record(), job_id="b")])
+        window.show()
+        window.tabs.setCurrentWidget(window.history_panel)
+        shown = []
+
+        class Menu(QMenu):  # pylint: disable=too-few-public-methods
+            """A menu that records its actions instead of opening."""
+
+            def exec(self, *_args):  # pylint: disable=arguments-differ
+                shown.append([action.text() for action in self.actions()])
+
+        with patch("dcdocker.desktop.panels.QMenu", Menu):
+            point = window.history.visualRect(window.history.model().index(1, 0)).center()
+            window.history.customContextMenuRequested.emit(point)
+            window.history.customContextMenuRequested.emit(
+                window.history.viewport().rect().bottomLeft())
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(window.history.current_record()["job_id"], "b")
+        window.hide()
+
+    def test_the_split_is_remembered(self):
+        window = self.make_window([])
+        window.history_panel.setSizes([120, 480])
+        self.assertTrue(window.save_settings())
+        loaded = controller.load_preferences(Path(self.directory) / "desktop.json")
+        self.assertEqual(len(loaded.history_splitter), 2)
+
+    def test_a_refresh_then_enter_keeps_the_open_log(self):
+        record = self.failed_record()
+        window = self.make_window([record])
+        window.history.selectRow(0)
+        details = window.history_panel.details
+        details.log_button.click()
+        window.history_panel.set_records([dict(record)])
+        self.assertIsNot(details.record, record)
+        QTest.keyClick(window.history, Qt.Key.Key_Return)
+        self.assertFalse(details.log.isHidden())
+
+    def test_use_these_settings_reads_older_records_from_the_log(self):
+        record = self.failed_record()
+        self.assertNotIn("inputs", record)
+        window = self.make_window([record])
+        window.history.selectRow(0)
+        window.history_panel.details.use_button.click()
+        state = window.state()
+        self.assertEqual((state.build_type, state.kos_ports_ref, state.gdb),
+                         ("kos-image", "25DEC26", True))
+
     def test_enter_and_ctrl_c_on_the_table(self):
         window = self.make_window([self.failed_record()])
+        QApplication.clipboard().setText("before")
         window.history.setCurrentCell(0, 0)
         QTest.keyClick(window.history, Qt.Key.Key_Return)
         self.assertEqual(window.history_panel.details.record["job_id"], "a")

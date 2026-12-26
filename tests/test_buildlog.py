@@ -163,6 +163,27 @@ class BuildLogFileTests(unittest.TestCase):
             self.assertEqual(len(found), 41)
             self.assertEqual(buildlog.read_log_fields(path, chunk=400, footer_chunk=400)[1], {})
 
+    def test_systems_without_non_blocking_opens_still_read_logs(self):
+        saved = os.O_NONBLOCK
+        del os.O_NONBLOCK
+        try:
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / "a.log"
+                path.write_text("# image: me/x:1\n\nout\n", encoding="utf-8")
+                self.assertEqual(buildlog.read_log_fields(path), ({"image": "me/x:1"}, {}))
+        finally:
+            os.O_NONBLOCK = saved
+
+    def test_footer_blank_line_on_the_chunk_boundary(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "a.log"
+            footer = "# result: failed\n# exit code: 1\n"
+            path.write_text("# image: me/x:1\n\n" + "o" * 300 + "\n\n" + footer,
+                            encoding="utf-8")
+            chunk = len(footer) + 1  # The blank line is the first, cut, line of the tail.
+            fields = buildlog.read_log_fields(path, chunk=chunk, footer_chunk=4096)
+            self.assertEqual(fields[1], {"result": "failed", "exit code": "1"})
+
     def test_special_files_are_never_read(self):
         with TemporaryDirectory() as directory:
             fifo = Path(directory) / "pipe.log"

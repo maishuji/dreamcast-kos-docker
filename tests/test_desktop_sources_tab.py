@@ -356,6 +356,22 @@ class WindowSourcesTests(unittest.TestCase):
         self.assertIn(("kos", "25DEC26", 25, False), self.fetch.calls)
         self.window.hide()
 
+    def test_use_these_settings_loads_only_the_new_refs(self):
+        self.window.set_state(controller.FormState(build_type="dc-chain", kos_ref="oldref"))
+        self.window.show()
+        self.window.tabs.setCurrentWidget(self.window.sources_tab)
+        wait(50)
+        self.fetch.calls.clear()
+        record = {"build_type": "kos-image", "image": "me/x:1",
+                  "inputs": {"namespace": "me", "kos_ref": "25DEC26",
+                             "kos_ports_ref": "25DEC26", "gldc_ref": "release/25DEC26"}}
+        self.window.use_history_settings(record, {})
+        wait(300)
+        refs = [call[1] for call in self.fetch.calls]
+        self.assertNotIn("oldref", refs)
+        self.assertIn("release/25DEC26", refs)
+        self.window.hide()
+
     def test_nothing_is_fetched_while_another_tab_is_shown(self):
         self.window.show()
         self.window.tabs.setCurrentWidget(self.window.plan)
