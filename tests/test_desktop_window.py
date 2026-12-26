@@ -15,7 +15,7 @@ from dcdocker import service
 from dcdocker.desktop import app, controller, session
 
 try:
-    from PySide6.QtCore import QObject
+    from PySide6.QtCore import QObject, QTimer
     from PySide6.QtWidgets import QApplication
 except ImportError:  # pragma: no cover - the desktop extra is optional
     QApplication = None
@@ -407,6 +407,22 @@ class BuildWindowTests(unittest.TestCase):  # pylint: disable=too-many-public-me
         self.assertTrue(wait_until(lambda: fake.started))
         self.assertIn("Warning: needs v2.2.3", window.status.text())
         self.assertFalse(window.build_button.isEnabled())
+
+    def test_quitting_while_the_dialog_is_open_starts_no_build(self):
+        fake, window = self.kos_image_window({"status": "warning", "message": "needs v2.2.3"})
+        window.show()
+
+        def quit_then_try_to_accept():
+            box = window._confirm_box  # pylint: disable=protected-access
+            window.request_quit(confirm=False)  # As on SIGTERM.
+            self.assertFalse(box.isVisible())
+
+        QTimer.singleShot(100, quit_then_try_to_accept)
+        window.start_build()
+        self.assertTrue(wait_until(lambda: window._closed))  # pylint: disable=protected-access
+        wait_until(lambda: False, timeout=0.3)
+        self.assertEqual(fake.started, [])
+        self.assertFalse(window.poll_timer.isActive())
 
     def test_compatible_or_unchecked_refs_build_without_asking(self):
         for result in ({"status": "ok", "message": "fine"},
