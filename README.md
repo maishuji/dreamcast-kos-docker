@@ -514,8 +514,8 @@ dcdocker build kos-image --namespace yourname \
 
 The ready-image recipe supports both kos-ports layouts and pins GLdc to the commit your GLdc ref resolves to:
 
-- **Per-port Makefiles** (kos-ports before December 2026): it seeds GLdc's `libGL/dist` checkout, fixes its `GIT_TAG` to the resolved commit to prevent a pull, verifies the unpacked source used by `make install`, and builds the other ports with `utils/build-all.sh`.
-- **`recipe.mk` ports** (from December 2026, needs KallistiOS v2.2.3 or newer): it sets `libGL_GIT_REPO` and `libGL_GIT_HASH` in `version_override.mk`, so kos-ports downloads the archive of that commit, and verifies the archive. It then runs `make -k all_nested`, not `make`: the default target also updates git-based ports to their latest commit.
+- **Per-port Makefiles** (kos-ports before December 2026): it seeds GLdc's `libGL/dist` checkout, fixes its `GIT_TAG` to the resolved commit to prevent a pull, verifies the unpacked source used by `make install`, and builds the other ports with `utils/build-all.sh`, skipping `libjimtcl`, `mruby`, `libmp3`, `liboggvorbisplay` and `cglm`, which that script cannot build.
+- **`recipe.mk` ports** (from December 2026, needs KallistiOS v2.2.3 or newer): it sets `libGL_GIT_REPO` and `libGL_GIT_HASH` in `version_override.mk`, so kos-ports downloads the archive of that commit, and verifies the archive. It then runs `make -k all_nested`, not `make`: the default target also updates git-based ports to their latest commit. Every port is built.
 
 In both layouts a port that fails to build fails the image, as far as kos-ports reports the failure: the recipe Makefile only checks the last of several patches or installed files. Some recipe ports require a floating-point ABI; `miniaudio` (used by `raylib4dc`) needs `KOS_SH4_PRECISION=-m4-single`, the default in `environ.sh`. With another precision, the image build fails instead of skipping those ports. Unsupported layouts fail clearly. Source observations are embedded at `/usr/local/share/dcdocker/sources.json`; build logs show commits when those stages execute.
 
