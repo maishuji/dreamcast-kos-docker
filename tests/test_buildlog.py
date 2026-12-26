@@ -126,6 +126,46 @@ class BuildLogFileTests(unittest.TestCase):
         self.assertEqual(text.splitlines(), ["# image: me/dc-chain:1", "", "hello", "",
                                              "# result: succeeded"])
 
+    def test_log_fields_read_back_the_header_and_footer(self):
+        with TemporaryDirectory() as directory:
+            log = buildlog.BuildLog.create(directory, "kos-image", "me/x:1",
+                                           {"image": "me/x:1", "input gdb": True})
+            log.write("# not: a footer")
+            log.write("")
+            log.write("output")
+            log.close({"result": "failed", "excerpt 02": "b", "excerpt 01": "a: x"})
+            header, footer = buildlog.read_log_fields(log.path)
+        self.assertEqual(header, {"image": "me/x:1", "input gdb": "True"})
+        self.assertEqual(footer, {"result": "failed", "excerpt 01": "a: x", "excerpt 02": "b"})
+
+    def test_log_fields_survive_cut_lines_and_missing_footers(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "a.log"
+            path.write_text("# image: me/x:1\n\n" + "x" * 500 + "\n# note: hi\n",
+                            encoding="utf-8")
+            self.assertEqual(buildlog.read_log_fields(path, chunk=40),
+                             ({"image": "me/x:1"}, {}))
+            path.write_text("# image: me/x:1\n\n" + "y" * 500 + "\n\n# result: ok\n",
+                            encoding="utf-8")
+            self.assertEqual(buildlog.read_log_fields(path, chunk=40)[1], {"result": "ok"})
+            path.write_text("# image: me/x:1\n", encoding="utf-8")
+            self.assertEqual(buildlog.read_log_fields(path), ({"image": "me/x:1"}, {}))
+            self.assertIsNone(buildlog.read_log_fields(Path(directory) / "missing.log"))
+
+    def test_log_tail_keeps_the_end(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "a.log"
+            path.write_text("".join(f"line {number}\n" for number in range(100)),
+                            encoding="utf-8")
+            self.assertEqual(buildlog.read_log_tail(path, 3), (["line 97", "line 98", "line 99"],
+                                                               True))
+            lines, skipped = buildlog.read_log_tail(path, 1000, max_bytes=20)
+            self.assertEqual((lines, skipped), (["line 98", "line 99"], True))
+            self.assertEqual(len(buildlog.read_log_tail(path, 1000)[0]), 100)
+            self.assertFalse(buildlog.read_log_tail(path, 1000)[1])
+            with self.assertRaises(OSError):
+                buildlog.read_log_tail(Path(directory) / "missing.log", 10)
+
     def test_unwritable_directory_disables_the_log(self):
         with TemporaryDirectory() as directory:
             blocker = Path(directory) / "file"
@@ -226,6 +266,12 @@ class JobLogTests(unittest.TestCase):
         self.assertEqual(history[0]["state"], "failed")
         self.assertEqual(history[0]["log_path"], result["log_path"])
         self.assertEqual(json.loads(json.dumps(history[0])), history[0])
+        self.assertEqual(history[0]["inputs"], {
+            "namespace": "test", "profile": "16.2.0", "gdb": False, "image_tag": None,
+            "kos_path": "/srv/kos", "kos_ref": None})
+        header, footer = buildlog.read_log_fields(result["log_path"])
+        self.assertEqual(header["input namespace"], "test")
+        self.assertTrue(footer["failing step"].startswith("#7 [4/6] RUN make"))
 
     def test_log_setup_failure_does_not_block_later_builds(self):
         with patch.object(buildlog.BuildLog, "create", side_effect=RuntimeError("no home")):

@@ -191,6 +191,14 @@ error, or show the log folder.
 ![Desktop app showing a failed toolchain build](docs/images/desktop-build-failure.png)
 
 Every build writes a full log, and the **History** tab lists past builds.
+Select a build (or double-click it, or press Enter) to see its details below
+the list: when it ran, its result, the settings it used and, for a failure,
+the error. **Use these settings** puts that build's settings back into the
+form, for example to retry a failed build with one ref changed. **Show log**
+shows the end of the log in the app; right-click a build for the same actions,
+plus *Copy image tag*, *Copy error*, *Open log in editor* and *Show in folder*.
+Ctrl+C copies the selected image tag.
+
 Files live under `$XDG_STATE_HOME/dcdocker/` (default
 `~/.local/state/dcdocker/`):
 

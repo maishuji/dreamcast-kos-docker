@@ -141,11 +141,12 @@ class MainWindow(QMainWindow):
     def _create_tabs(self):
         """Plan, Build log, History and Sources (PRD F3, F4, F11; Sources tab PRD L1)."""
         self.build_panel = panels.BuildPanel()
-        self.history = panels.HistoryTable()
+        self.history_panel = panels.HistoryPanel()
+        self.history = self.history_panel.table
         self.tabs = QTabWidget()
         self.tabs.addTab(self.plan, "Plan")
         self.tabs.addTab(self.build_panel, "Build log")
-        self.tabs.addTab(self.history, "History")
+        self.tabs.addTab(self.history_panel, "History")
         self.sources_tab = sources_tab.SourcesTab(controller.load_commits, self.run_task)
         self.tabs.addTab(self.sources_tab, sources_tab.TITLE)
         self.tabs.setTabToolTip(self.tabs.indexOf(self.sources_tab), sources_tab.TOOLTIP)
@@ -265,7 +266,7 @@ class MainWindow(QMainWindow):
         self.build_button.clicked.connect(self.start_build)
         self.cancel_button.clicked.connect(self.cancel_build)
         self.poll_timer.timeout.connect(self.poll_build)
-        self.history.log_requested.connect(panels.open_path)
+        self.history_panel.details.settings_requested.connect(self.use_history_settings)
         self.sources_tab.title_changed.connect(
             lambda title: self.tabs.setTabText(self.tabs.indexOf(self.sources_tab), title))
         for source, combo in self.refs.items():
@@ -336,7 +337,7 @@ class MainWindow(QMainWindow):
         self.accents = self.appearance.apply(name)
         for theme_name, action in self.theme_actions.items():
             action.setChecked(theme_name == self.appearance.name)
-        self.history.set_error_color(self.accents.error)
+        self.history_panel.set_error_color(self.accents.error)
         for combo in self.refs.values():
             self._style_headings(combo)  # Their colours come from the active theme.
         self.sources_tab.restyle()
@@ -671,7 +672,20 @@ class MainWindow(QMainWindow):
 
     def refresh_history(self):
         """Reload the build history."""
-        self.history.set_records(self.session.history())
+        self.history_panel.set_records(self.session.history())
+
+    def use_history_settings(self, record, header):
+        """Fill the form with a past build's settings (PRD F11)."""
+        state = controller.form_from_history(record, self.state(), header)
+        if state is None:
+            self.set_status("The settings of this build were not saved.", error=True)
+            return
+        self.set_state(state)
+        for source, ref in (("kos", state.kos_ref), ("kos-ports", state.kos_ports_ref),
+                            ("gldc", state.gldc_ref)):
+            self.sources_tab.set_ref(source, ref, immediate=True)
+        self.set_status(f"Loaded the settings of {record.get('image') or 'this build'}. "
+                        "Check them, then Build.")
 
     def logs_folder(self):
         """Return the build logs folder, created so it can be opened."""

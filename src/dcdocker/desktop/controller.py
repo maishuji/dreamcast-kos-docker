@@ -198,6 +198,55 @@ def load_commits(source, ref, count=commits.DEFAULT_COUNT, refresh=False):
     return commits.fetch_commits(source, ref, count, refresh=refresh)
 
 
+def _header_value(text):
+    return {"None": None, "True": True, "False": False}.get(text, text)
+
+
+def history_inputs(record, header=None):
+    """Return the inputs of a past build: the history record, else its log header.
+
+    Records written before the history saved inputs fall back to the log's
+    ``# input …`` lines (PRD F11).
+    """
+    inputs = record.get("inputs") if isinstance(record, dict) else None
+    if isinstance(inputs, dict) and inputs:
+        return dict(inputs)
+    header = header or {}
+    found = {key[len("input "):]: _header_value(value)
+             for key, value in header.items() if key.startswith("input ")}
+    if "kos source" in header:
+        path = header["kos source"]
+        found["kos_path"] = None if path.startswith("<") else path
+    if "kos ref" in header:
+        found["kos_ref"] = _header_value(header["kos ref"])
+    return found
+
+
+def form_from_history(record, current, header=None):
+    """Return ``current`` with a past build's settings, or None when unknown.
+
+    Only the fields of that build's type change; an input the build left
+    unset (``None``) clears a text field.
+    """
+    build_type = record.get("build_type") if isinstance(record, dict) else None
+    if build_type not in dict(BUILD_TYPES):
+        return None
+    inputs = history_inputs(record, header)
+    if not inputs:
+        return None
+    state = replace(current, build_type=build_type)
+    for name in visible_fields(build_type)[1:]:
+        if name not in inputs:
+            continue
+        value = inputs[name]
+        default = getattr(FormState(), name)
+        if value is None and isinstance(default, str):
+            value = ""
+        if isinstance(value, type(default)):
+            state = replace(state, **{name: value})
+    return state
+
+
 def config_path():
     """Return ``$XDG_CONFIG_HOME/dcdocker/desktop.json`` (default ``~/.config``)."""
     config = os.environ.get("XDG_CONFIG_HOME", "")
