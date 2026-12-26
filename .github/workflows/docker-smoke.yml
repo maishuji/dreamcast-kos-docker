@@ -20,7 +20,7 @@ on:
         description: kos-ports branch, tag, or commit to validate
         required: true
         type: string
-        default: fix/make-build-all-succeed
+        default: master
 
 permissions:
   contents: read

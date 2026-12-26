@@ -238,6 +238,24 @@ url:
               self.assertRaisesRegex(ValueError, "v2.2.3 or newer")):
             HELPER.build_ports(ports, self.root / "s.json", self.root / "g.json")
 
+    def test_only_the_legacy_layout_skips_ports_build_all_cannot_build(self):
+        recipe = self.recipe_ports()
+        legacy = self.root / "legacy"
+        (legacy / "libGL").mkdir(parents=True)
+        (legacy / "libGL/Makefile").write_text("", "utf-8")
+        for ports in (recipe, legacy):
+            for name in HELPER.LEGACY_BROKEN_PORTS:
+                (ports / name).mkdir(exist_ok=True)
+        with (patch.object(HELPER, "make"), patch.object(HELPER, "record_gldc"),
+              patch.object(HELPER.subprocess, "run") as run,
+              patch.dict(os.environ, {"KOS_SYSROOT": "/sysroot"}), patch("sys.stdout")):
+            HELPER.build_ports(recipe, self.root / "s.json", self.root / "g.json")
+            HELPER.build_ports(legacy, self.root / "s.json", self.root / "g.json")
+        for name in HELPER.LEGACY_BROKEN_PORTS:
+            self.assertTrue((recipe / name).is_dir(), name)
+            self.assertFalse((legacy / name).exists(), name)
+        self.assertEqual(run.call_args.args[0], [str(legacy / "utils/build-all.sh")])
+
     def test_gldc_port_compiles_seeded_checkout_without_updating_moved_branch(self):
         ports = self.root / "ports"
         (ports / "libGL").mkdir(parents=True)
