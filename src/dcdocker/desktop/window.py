@@ -1,5 +1,7 @@
 """Qt main window: displays the controller's state and forwards user actions."""
 
+import platform
+import sys
 import threading
 import time
 
@@ -719,7 +721,8 @@ class MainWindow(QMainWindow):
                 "Build Dreamcast KallistiOS Docker images.\n\n"
                 f"Build logs: {self.session.manager.log_directory}\n"
                 f"Diagnostics: {session.diagnostics_path()}\n"
-                f"Settings: {settings}")
+                f"Settings: {settings}\n"
+                f"Python {platform.python_version()}: {sys.base_prefix}")
 
     def show_about(self):
         """Show the About box."""

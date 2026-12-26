@@ -4,6 +4,8 @@
 
 import json
 import os
+import platform
+import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -315,6 +317,7 @@ class ThemeWindowTests(unittest.TestCase):
         self.assertIn("dcdocker ", text)
         self.assertIn(str(self.directory / "builds"), text)
         self.assertIn(str(self.settings), text)
+        self.assertIn(f"Python {platform.python_version()}: {sys.base_prefix}", text)
         with patch("dcdocker.desktop.panels.open_path") as open_path:
             window.open_logs_folder()
         open_path.assert_called_once_with(self.directory / "builds")

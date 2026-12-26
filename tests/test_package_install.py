@@ -274,3 +274,61 @@ class PackageInstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.environ.get("DCDOCKER_TEST_PACKAGES") == "1", "use make test-package")
+class BundleInstallTests(unittest.TestCase):
+    """make install-bundle and make install with the bundled CPython (ADR-0008)."""
+
+    def run_command(self, command, *, cwd, env):
+        """Run a make or installed command; building the bundle may download CPython."""
+        result = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True,
+                                timeout=900, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_installed_environment_uses_its_own_interpreter(self):
+        """PREFIX and DESTDIR installs point at the installed CPython, not the stage."""
+        repository = Path(__file__).resolve().parents[1]
+        make = shutil.which("make")
+        if make is None or shutil.which("uv") is None:
+            self.skipTest("needs make and uv")
+        with TemporaryDirectory(prefix="dcdocker-bundle-") as directory:
+            workspace = Path(directory)
+            project = workspace / "source"
+            project.mkdir()
+            for name in ("src", "kos-alpine", "packaging"):
+                shutil.copytree(repository / name, project / name,
+                                ignore=shutil.ignore_patterns("__pycache__"))
+            for name in ("Makefile", "pyproject.toml", "uv.lock", "README.md", "LICENSE",
+                         "build_dc_toolchain_image.py", "build_dc_kos_full_image.py"):
+                shutil.copy2(repository / name, project / name)
+            env = os.environ.copy()
+            for name in ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT",
+                         "INSTALL_PYTHON", "MAKEFLAGS"):
+                env.pop(name, None)
+            # CLI only: the bundled interpreter is what is under test, not Qt.
+            self.run_command([make, "install-bundle", "INSTALL_EXTRAS="], cwd=project, env=env)
+            prefix = workspace / "prefix"
+            self.run_command([make, "install", f"PREFIX={prefix}"], cwd=project, env=env)
+            destdir = workspace / "dest"
+            self.run_command([make, "install", f"DESTDIR={destdir}", "PREFIX=/opt/dcd"],
+                             cwd=project, env=env)
+            staged = (destdir / "opt/dcd/lib/dcdocker/pyvenv.cfg").read_text(encoding="utf-8")
+            self.assertIn("home = /opt/dcd/lib/dcdocker/python/bin\n", staged)
+            self.assertEqual(os.readlink(destdir / "opt/dcd/lib/dcdocker/bin/python"),
+                             "../python/bin/python3.15")
+            # The installed copy must not need the stage or ~/.local/share/uv.
+            shutil.rmtree(project)
+            installed = prefix / "lib/dcdocker"
+            self.assertIn(f"home = {installed}/python/bin\n",
+                          (installed / "pyvenv.cfg").read_text(encoding="utf-8"))
+            output = self.run_command(
+                [str(installed / "bin/python"), "-I", "-c",
+                 "import sys, dcdocker; print(sys.version.split()[0]); print(sys.base_prefix); "
+                 "print(dcdocker.__file__)"], cwd=workspace, env=env).splitlines()
+            self.assertTrue(output[0].startswith("3.15."), output)
+            self.assertEqual(output[1], str(installed / "python"))
+            self.assertTrue(output[2].startswith(str(installed)), output)
+            self.run_command([str(prefix / "bin/dcdocker"), "--help"], cwd=workspace, env=env)
+            self.assertFalse((installed / "python/lib/python3.15/tkinter").exists())
