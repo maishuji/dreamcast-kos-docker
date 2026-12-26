@@ -112,14 +112,19 @@ missing system libraries. `sudo make install` copies the environment to `/usr/lo
 - `/usr/local/share/icons/hicolor/scalable/apps/dcdocker.svg`: the app icon.
 
 The desktop app adds about 250 MB (Qt 6). For the CLI and the browser GUI only
-(about 5 MB, no menu entry), build the bundle with
+(about 90 MB with its Python, no menu entry), build the bundle with
 `make install-bundle INSTALL_EXTRAS=`. Switching between the two rebuilds the
 bundle.
 
-The environment uses `/usr/bin/python3`, which must be Python 3.11 or newer.
-Interpreters under a home directory (uv-managed, pyenv, conda) are avoided
-because other users may not be able to read them. Choose another interpreter
-by path with `make install-bundle INSTALL_PYTHON=/usr/bin/python3.12`.
+The environment runs on its own copy of CPython 3.15, installed with it under
+`/usr/local/lib/dcdocker/python`, so it does not depend on the system's Python
+or on anything in your home directory. That copy adds about 90 MB, and **Help ▸
+About** shows its version. It is updated by rebuilding the bundle after the
+pinned version (`BUNDLED_PYTHON` in the Makefile) is raised. To use an existing
+interpreter instead, give its path, for example
+`make install-bundle INSTALL_PYTHON=/usr/bin/python3`; it must be Python 3.11 or
+newer and readable by every user (avoid uv-managed, pyenv or conda interpreters
+under a home directory).
 `sudo make install` never rebuilds; it stops with an error if the bundle is
 missing or older than the sources. Set
 `PREFIX=$HOME/.local` to install for your user only, without `sudo`. For
