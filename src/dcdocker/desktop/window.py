@@ -572,7 +572,10 @@ class MainWindow(QMainWindow):
         self.build_action.setEnabled(True)
         warning = result["message"] if result["status"] == "warning" else ""
         if warning and not self.confirm_incompatible(warning):
-            self.set_status(f"Build not started. {warning}", error=True)
+            if not self._closed:
+                self.set_status(f"Build not started. {warning}", error=True)
+            return
+        if self._closed or self._shutting_down:  # Quit while the dialog was open.
             return
         snapshot = self._start_build(state)
         if snapshot is not None and warning:
@@ -584,7 +587,11 @@ class MainWindow(QMainWindow):
                           f"{message}\n\nBuild anyway?", parent=self)
         build = box.addButton("Build anyway", QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
-        box.exec()
+        self._confirm_box = box  # Closing the window rejects it (closeEvent).
+        try:
+            box.exec()
+        finally:
+            self._confirm_box = None
         return box.clickedButton() is build
 
     def _start_build(self, state):
@@ -774,6 +781,8 @@ class MainWindow(QMainWindow):
             self.request_quit()
             return
         self._closed = True
+        if self._confirm_box is not None:  # A quit signal arrived during a dialog.
+            self._confirm_box.reject()
         self.poll_timer.stop()
         self.save_settings()
         if self.tray is not None:
