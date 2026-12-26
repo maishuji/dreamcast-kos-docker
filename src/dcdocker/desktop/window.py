@@ -684,8 +684,12 @@ class MainWindow(QMainWindow):
         for source, ref in (("kos", state.kos_ref), ("kos-ports", state.kos_ports_ref),
                             ("gldc", state.gldc_ref)):
             self.sources_tab.set_ref(source, ref, immediate=True)
-        self.set_status(f"Loaded the settings of {record.get('image') or 'this build'}. "
-                        "Check them, then Build.")
+        image = record.get("image") if isinstance(record.get("image"), str) else ""
+        message = f"Loaded the settings of {image or 'this build'}. Check them, then Build."
+        skipped = controller.unapplied_inputs(record, header)
+        if skipped:
+            message += f" Not in the form, so not repeated: {', '.join(skipped)}."
+        self.set_status(message)
 
     def logs_folder(self):
         """Return the build logs folder, created so it can be opened."""

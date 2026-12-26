@@ -152,6 +152,26 @@ class BuildLogFileTests(unittest.TestCase):
             self.assertEqual(buildlog.read_log_fields(path), ({"image": "me/x:1"}, {}))
             self.assertIsNone(buildlog.read_log_fields(Path(directory) / "missing.log"))
 
+    def test_a_long_footer_is_read_again_from_further_back(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "a.log"
+            footer = "".join(f"# excerpt {number:02d}: {'z' * 100}\n" for number in range(40))
+            path.write_text("# image: me/x:1\n\noutput\n\n# result: failed\n" + footer,
+                            encoding="utf-8")
+            _header, found = buildlog.read_log_fields(path, chunk=400)
+            self.assertEqual(found["result"], "failed")
+            self.assertEqual(len(found), 41)
+            self.assertEqual(buildlog.read_log_fields(path, chunk=400, footer_chunk=400)[1], {})
+
+    def test_special_files_are_never_read(self):
+        with TemporaryDirectory() as directory:
+            fifo = Path(directory) / "pipe.log"
+            os.mkfifo(fifo)
+            self.assertIsNone(buildlog.read_log_fields(fifo))
+            with self.assertRaises(OSError):
+                buildlog.read_log_tail(fifo, 10)
+            self.assertIsNone(buildlog.read_log_fields(directory))
+
     def test_log_tail_keeps_the_end(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "a.log"

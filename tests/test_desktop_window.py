@@ -647,6 +647,31 @@ class HistoryWindowTests(unittest.TestCase):
         window.history_panel.set_records(records[:1])
         self.assertIsNone(details.record)
 
+    def test_a_refresh_keeps_a_selected_record_without_a_job_id(self):
+        record = {"build_type": "dc-chain", "image": "me/old:1", "state": "succeeded",
+                  "finished_at": 1798281285}
+        window = self.make_window([record])
+        window.history.selectRow(0)
+        window.history_panel.set_records([{"job_id": "new", "image": "me/new:1"},
+                                          dict(record)])
+        self.assertEqual(window.history.current_record()["image"], "me/old:1")
+        self.assertEqual(window.history_panel.details.record["image"], "me/old:1")
+
+    def test_history_text_is_never_rendered_as_html(self):
+        window = self.make_window([{"image": "<b>x</b>", "state": "succeeded"}])
+        window.history.selectRow(0)
+        details = window.history_panel.details
+        for label in (details.title, details.result, details.facts, details.settings):
+            self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
+
+    def test_use_these_settings_reports_what_the_form_cannot_repeat(self):
+        record = dict(self.failed_record(), inputs={"namespace": "me", "kos_ref": "master",
+                                                    "image_tag": "custom"})
+        window = self.make_window([record])
+        window.history.selectRow(0)
+        window.history_panel.details.use_button.click()
+        self.assertIn("not repeated: image_tag=custom", window.status.text())
+
     def test_enter_and_ctrl_c_on_the_table(self):
         window = self.make_window([self.failed_record()])
         window.history.setCurrentCell(0, 0)
