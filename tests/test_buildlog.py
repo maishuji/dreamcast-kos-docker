@@ -164,15 +164,17 @@ class BuildLogFileTests(unittest.TestCase):
             self.assertEqual(buildlog.read_log_fields(path, chunk=400, footer_chunk=400)[1], {})
 
     def test_systems_without_non_blocking_opens_still_read_logs(self):
-        saved = os.O_NONBLOCK
-        del os.O_NONBLOCK
-        try:
-            with TemporaryDirectory() as directory:
-                path = Path(directory) / "a.log"
-                path.write_text("# image: me/x:1\n\nout\n", encoding="utf-8")
-                self.assertEqual(buildlog.read_log_fields(path), ({"image": "me/x:1"}, {}))
-        finally:
-            os.O_NONBLOCK = saved
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "a.log"
+            path.write_text("# image: me/x:1\n\nout\n", encoding="utf-8")
+            # Only around the read: tempfile cleanup itself uses O_NONBLOCK on 3.11.
+            saved = os.O_NONBLOCK
+            del os.O_NONBLOCK
+            try:
+                fields = buildlog.read_log_fields(path)
+            finally:
+                os.O_NONBLOCK = saved
+        self.assertEqual(fields, ({"image": "me/x:1"}, {}))
 
     def test_footer_blank_line_on_the_chunk_boundary(self):
         with TemporaryDirectory() as directory:
