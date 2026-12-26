@@ -10,7 +10,11 @@ repository dependencies. Development uses Python 3.15, pinned in
 `.python-version`; uv downloads it when the system has no 3.15. The code must
 still run on Python 3.11, the supported minimum (ADR-0008). Ruff and pylint
 reject syntax newer than 3.11; newer standard-library functions are caught only
-by the 3.11 test job in CI, so cover new code with tests.
+by the 3.11 test job in CI, so cover new code with tests. pylint's
+`py-version = "3.11"` also means it does not report APIs deprecated in 3.12 or
+later; run the tests with `-W error::DeprecationWarning` on 3.15 when touching
+standard-library calls. uv 0.14.0 or newer is required (`required-version` in
+`pyproject.toml`): older releases cannot fetch the final 3.15.
 
 ```sh
 make create-dev-env

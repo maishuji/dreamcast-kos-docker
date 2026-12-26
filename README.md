@@ -29,8 +29,8 @@ steps and skip the rest of the document for now.
 ### 1. Install prerequisites
 
 Install [Docker](https://docs.docker.com/get-docker/) with a running daemon,
-[Python 3.11+](https://www.python.org/downloads/) (uv uses Python 3.15 for
-this checkout and downloads it if needed), and
+[Python 3.11+](https://www.python.org/downloads/) for the system-wide install
+(development uses Python 3.15, which uv downloads if needed), and
 [uv](https://docs.astral.sh/uv/getting-started/installation/). Check Docker
 with:
 

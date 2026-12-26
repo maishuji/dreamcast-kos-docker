@@ -25,6 +25,10 @@ dev = [
     "ruff==0.16.7",
 ]
 
+[tool.uv]
+# Older uv releases cannot fetch the final Python 3.15 (ADR-0008).
+required-version = ">=0.14.0"
+
 [build-system]
 requires = ["hatchling==1.27.0"]
 build-backend = "hatchling.build"
