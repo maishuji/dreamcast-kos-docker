@@ -123,6 +123,10 @@ ifeq ($(strip $(INSTALL_PYTHON)),)
 		assert sys.version.startswith("$(BUNDLED_PYTHON) "), sys.version' || { \
 		echo "error: the bundle does not run on its own CPython $(BUNDLED_PYTHON)." >&2; \
 		exit 1; }
+	@# uv sync must not have replaced the relative link with one into the stage.
+	@[ "$$(readlink $(STAGE_VENV)/bin/python)" = "../python/bin/python$(BUNDLED_MINOR)" ] || { \
+		echo "error: bin/python is not the relative link to the bundled CPython." >&2; \
+		exit 1; }
 endif
 	@case "$(INSTALL_EXTRAS)" in *desktop*) \
 		$(STAGE_VENV)/bin/dcdocker-desktop --check;; \

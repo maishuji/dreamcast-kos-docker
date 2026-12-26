@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -272,8 +273,13 @@ class PackageInstallTests(unittest.TestCase):
             self.assertFalse(capture.exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+
+def bundled_python(makefile):
+    """Return the ``BUNDLED_PYTHON`` patch release and its minor version from the Makefile."""
+    version = re.search(r"^BUNDLED_PYTHON \?= (\S+)$", makefile.read_text(encoding="utf-8"),
+                        re.MULTILINE).group(1)
+    return version, ".".join(version.split(".")[:2])
 
 
 @unittest.skipUnless(os.environ.get("DCDOCKER_TEST_PACKAGES") == "1", "use make test-package")
@@ -287,7 +293,7 @@ class BundleInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    def test_installed_environment_uses_its_own_interpreter(self):
+    def test_installed_environment_uses_its_own_interpreter(self):  # pylint: disable=too-many-locals
         """PREFIX and DESTDIR installs point at the installed CPython, not the stage."""
         repository = Path(__file__).resolve().parents[1]
         make = shutil.which("make")
@@ -303,12 +309,20 @@ class BundleInstallTests(unittest.TestCase):
             for name in ("Makefile", "pyproject.toml", "uv.lock", "README.md", "LICENSE",
                          "build_dc_toolchain_image.py", "build_dc_kos_full_image.py"):
                 shutil.copy2(repository / name, project / name)
+            version, minor = bundled_python(project / "Makefile")
             env = os.environ.copy()
-            for name in ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT",
-                         "INSTALL_PYTHON", "MAKEFLAGS"):
+            for name in ("PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "MAKEFLAGS",
+                         "INSTALL_PYTHON", "INSTALL_EXTRAS", "BUNDLED_PYTHON", "DESTDIR",
+                         "PREFIX"):
                 env.pop(name, None)
+            # The bundle must leave uv's own Python folders alone (--no-bin, --install-dir).
+            uv_bin, uv_pythons = workspace / "uv-bin", workspace / "uv-pythons"
+            uv_bin.mkdir()
+            uv_pythons.mkdir()
+            env.update(UV_PYTHON_BIN_DIR=str(uv_bin), UV_PYTHON_INSTALL_DIR=str(uv_pythons))
             # CLI only: the bundled interpreter is what is under test, not Qt.
             self.run_command([make, "install-bundle", "INSTALL_EXTRAS="], cwd=project, env=env)
+            self.assertEqual([*uv_bin.iterdir(), *uv_pythons.iterdir()], [])
             prefix = workspace / "prefix"
             self.run_command([make, "install", f"PREFIX={prefix}"], cwd=project, env=env)
             destdir = workspace / "dest"
@@ -317,7 +331,7 @@ class BundleInstallTests(unittest.TestCase):
             staged = (destdir / "opt/dcd/lib/dcdocker/pyvenv.cfg").read_text(encoding="utf-8")
             self.assertIn("home = /opt/dcd/lib/dcdocker/python/bin\n", staged)
             self.assertEqual(os.readlink(destdir / "opt/dcd/lib/dcdocker/bin/python"),
-                             "../python/bin/python3.15")
+                             f"../python/bin/python{minor}")
             # The installed copy must not need the stage or ~/.local/share/uv.
             shutil.rmtree(project)
             installed = prefix / "lib/dcdocker"
@@ -327,8 +341,12 @@ class BundleInstallTests(unittest.TestCase):
                 [str(installed / "bin/python"), "-I", "-c",
                  "import sys, dcdocker; print(sys.version.split()[0]); print(sys.base_prefix); "
                  "print(dcdocker.__file__)"], cwd=workspace, env=env).splitlines()
-            self.assertTrue(output[0].startswith("3.15."), output)
+            self.assertEqual(output[0], version)
             self.assertEqual(output[1], str(installed / "python"))
             self.assertTrue(output[2].startswith(str(installed)), output)
             self.run_command([str(prefix / "bin/dcdocker"), "--help"], cwd=workspace, env=env)
-            self.assertFalse((installed / "python/lib/python3.15/tkinter").exists())
+            self.assertFalse((installed / f"python/lib/python{minor}/tkinter").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
