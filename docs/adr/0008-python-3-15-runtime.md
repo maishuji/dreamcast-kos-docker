@@ -48,10 +48,10 @@ For the minimum version:
   - Newer standard-library functions or arguments are caught only by the 3.11 test job, and only in code the tests run.
   - Raising the minimum is a separate, later decision.
 - **Installed app:** option 3, as follows.
-  - `make install-bundle` stages an exact patch release, e.g. `uv python install 3.15.3 --install-dir build/install/python --no-bin`. `--no-bin` keeps uv from adding a `python3.15` to `~/.local/bin`. The version is pinned in the Makefile and raised on purpose.
+  - `make install-bundle` stages an exact patch release, e.g. `uv python install 3.15.3 --install-dir build/install/python-download --no-bin`, then moves it into the environment as `python/`. `--no-bin` keeps uv from adding a `python3.15` to `~/.local/bin`. The version is pinned in the Makefile and raised on purpose.
   - The environment's `bin/python` is a relative symlink to `../python/bin/python3.15`, so it works both in the stage and once installed.
   - `make install` copies the environment and the interpreter to `$(APPDIR)`. It then rewrites `pyvenv.cfg`'s absolute `home` to `$(APPDIR)/python/bin`, never to a `$(DESTDIR)` path.
-  - Tcl/Tk, `tkinter`, `idlelib`, `ensurepip`, `include/` and `share/` are left out, about 20 MB. The GUI uses Qt.
+  - Tcl/Tk, `tkinter`, `idlelib`, `ensurepip`, pip, `include/` and `share/man` are left out, about 27 MB; `share/terminfo` stays for curses and readline. The GUI uses Qt.
   - `INSTALL_PYTHON` defaults to empty, which means "bundle". Setting it to a path (`INSTALL_PYTHON=/usr/bin/python3`) uses that interpreter instead, as before.
   - Help ▸ About will show the Python version, so users can check which interpreter the app runs.
 - **Checks:** the bundle check and `make test-package` prove that the installed environment's `bin/python` and `pyvenv.cfg` `home` point at `$(APPDIR)/python`, not at the staging directory, `$(DESTDIR)` or `~/.local/share/uv`. They check this for a `DESTDIR` install and a `PREFIX=$HOME/.local` install too.
