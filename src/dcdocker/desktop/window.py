@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self._shutting_down = False
         self._force_close = False
         self._confirm_box = None
+        self._checking_build = False
         self.setWindowTitle("dcdocker")
         self.resize(1100, 720)
 
@@ -506,15 +507,18 @@ class MainWindow(QMainWindow):
             state, lambda found: self._show_plan_compatibility(found, shown))
         return result
 
-    def _check_compatibility(self, state, on_result):
-        """Run the KOS / kos-ports check in the background (PRD C1); it never blocks."""
+    def _check_compatibility(self, state, on_result, button=None):
+        """Run the KOS / kos-ports check in the background (PRD C1).
+
+        A failed check reports ``unknown`` and never stops a build.
+        """
         if state.build_type != controller.FULL_IMAGE:
             return
         self.run_task(lambda: controller.check_compatibility(state), on_result,
                       lambda message: on_result({
                           "status": "unknown",
                           "message": f"Could not check KOS / kos-ports compatibility: "
-                                     f"{message}"}))
+                                     f"{message}"}), button)
 
     def _show_plan_compatibility(self, result, shown):
         """Add the check to the plan it was run for and, when it warns, to the status bar."""
@@ -523,10 +527,6 @@ class MainWindow(QMainWindow):
         self.plan.appendPlainText(f"\nCompatibility\n  {result['message']}")
         if result["status"] == "warning":
             self.set_status(f"Warning: {result['message']}", error=True)
-
-    def _show_build_compatibility(self, result, image):
-        if result["status"] == "warning" and self.session.active:
-            self.set_status(f"Building {image}… Warning: {result['message']}", error=True)
 
     def refresh_sources(self):
         """Show the Sources tab and reload all three lists, bypassing the cache (PRD B6)."""
@@ -543,11 +543,53 @@ class MainWindow(QMainWindow):
     # Builds --------------------------------------------------------------
 
     def start_build(self):
-        """Start a build of the current form (PRD F4)."""
-        if self.session.active:
+        """Start a build of the current form (PRD F4).
+
+        A Complete KOS image is checked first (PRD C1): when KOS and kos-ports
+        do not fit together, the build would fail after compiling KOS, so the
+        user is asked before Docker starts. Returns the job snapshot when the
+        build started now, else None.
+        """
+        if self.session.active or self._checking_build:
             return None
+        state = self.state()
+        if state.build_type != controller.FULL_IMAGE:
+            return self._start_build(state)
         try:
-            snapshot = self.session.start(self.state())
+            controller.preview(state)  # Offline input check before any network request.
+        except service.ServiceInputError as error:
+            self.set_status(str(error), error=True)
+            return None
+        self._checking_build = True
+        self.build_action.setEnabled(False)
+        self.set_status("Checking KOS / kos-ports compatibility…")
+        self._check_compatibility(state, lambda found: self._build_checked(state, found),
+                                  self.build_button)
+        return None
+
+    def _build_checked(self, state, result):
+        self._checking_build = False
+        self.build_action.setEnabled(True)
+        warning = result["message"] if result["status"] == "warning" else ""
+        if warning and not self.confirm_incompatible(warning):
+            self.set_status(f"Build not started. {warning}", error=True)
+            return
+        snapshot = self._start_build(state)
+        if snapshot is not None and warning:
+            self.set_status(f"Building {snapshot['image']}… Warning: {warning}", error=True)
+
+    def confirm_incompatible(self, message):
+        """Ask whether to build a combination the check says will fail."""
+        box = QMessageBox(QMessageBox.Icon.Warning, "KOS and kos-ports do not match",
+                          f"{message}\n\nBuild anyway?", parent=self)
+        build = box.addButton("Build anyway", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        return box.clickedButton() is build
+
+    def _start_build(self, state):
+        try:
+            snapshot = self.session.start(state)
         except (service.ServiceInputError, jobs.JobError) as error:
             self.set_status(str(error), error=True)
             return None
@@ -557,8 +599,6 @@ class MainWindow(QMainWindow):
         self._set_building(True, snapshot["image"])
         self.set_status(f"Building {snapshot['image']}…")
         self.poll_timer.start()
-        self._check_compatibility(
-            self.state(), lambda found: self._show_build_compatibility(found, snapshot["image"]))
         return snapshot
 
     def cancel_build(self):
