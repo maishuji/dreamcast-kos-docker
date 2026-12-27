@@ -5,7 +5,7 @@ description = "Build Docker images for Dreamcast development with KallistiOS."
 requires-python = ">=3.11"
 dependencies = [
     "click==8.3.0",
-    "requests==2.32.4",
+    "requests==2.33.0",
 ]
 
 [project.scripts]
@@ -21,7 +21,7 @@ desktop = [
 
 [dependency-groups]
 dev = [
-    "pylint==4.0.8",
+    "pylint==4.0.9",
     "ruff==0.16.7",
 ]
 
