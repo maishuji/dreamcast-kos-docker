@@ -23,8 +23,44 @@ The Docker image includes several key components:
 
 ## Quick Start
 
-If you only want a ready-to-use Dreamcast development image, follow these
-steps and skip the rest of the document for now.
+Compile a Dreamcast program with the published image. You only need
+[Docker](https://docs.docker.com/get-docker/); the image is built for amd64.
+
+```sh
+docker pull maishuji/dc-kos-image:16.2.0-06sep26
+```
+
+Create `hello.c`:
+
+```c
+#include <kos.h>
+
+int main(void) {
+    printf("Hello, Dreamcast!\n");
+    return 0;
+}
+```
+
+Build it from the same directory:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
+  maishuji/dc-kos-image:16.2.0-06sep26 \
+  bash -lc 'kos-cc -o hello.elf hello.c && mkdcdisc -N -e hello.elf -o hello.cdi'
+```
+
+This writes `hello.elf` and a disc image, `hello.cdi`. `--user` lets the
+container write to your directory, and `bash -lc` loads the KOS environment.
+The program prints to the debug console, not to the TV screen.
+
+There is no `latest` tag. Other versions, including images with GDB, are listed
+on [Docker Hub](https://hub.docker.com/r/maishuji/dc-kos-image/tags). For a
+complete project, start from
+[dreamcast-template](https://github.com/maishuji/dreamcast-template).
+
+## Build Your Own Image
+
+Follow these steps to choose the KOS, kos-ports and GLdc versions yourself.
 
 ### 1. Install prerequisites
 
