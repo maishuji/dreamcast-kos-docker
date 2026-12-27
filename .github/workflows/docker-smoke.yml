@@ -35,7 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     concurrency:
-      group: docker-smoke-${{ github.ref }}
+      # One run per variant and ref: starting gdb must not cancel a normal run.
+      group: docker-smoke-${{ github.ref }}-${{ inputs.variant }}
       cancel-in-progress: true
     env:
       VARIANT: ${{ inputs.variant }}
@@ -71,7 +72,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "ci-artifacts/$VARIANT"
-          set -o pipefail
           docker build --progress=plain \
             --build-arg "profile=$PROFILE" \
             --build-arg makejobs=4 \
@@ -101,7 +101,6 @@ jobs:
       - name: Build ready development image
         run: |
           set -euo pipefail
-          set -o pipefail
           docker build --progress=plain \
             --build-arg "base_image=$BASE_IMAGE" \
             --build-arg snapshot_kos=master \
