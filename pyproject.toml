@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "Build Docker images for Dreamcast development with KallistiOS."
 requires-python = ">=3.11"
 dependencies = [
-    "click==8.3.0",
-    "requests==2.33.0",
+    "click==8.5.1",
+    "requests==2.34.2",
 ]
 
 [project.scripts]
@@ -21,8 +21,8 @@ desktop = [
 
 [dependency-groups]
 dev = [
-    "pylint==4.0.9",
-    "ruff==0.16.7",
+    "pylint==4.2.1",
+    "ruff==0.17.8",
 ]
 
 [tool.uv]
@@ -30,7 +30,7 @@ dev = [
 required-version = ">=0.14.0"
 
 [build-system]
-requires = ["hatchling==1.27.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.pylint.main]
